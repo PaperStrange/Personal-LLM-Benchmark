@@ -1,0 +1,131 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from llm_workflow_eval.platform.contracts import RunConfig
+from llm_workflow_eval.platform.packs import (
+    build_task, fixture_sources, gate_for_pack, get_pack, list_packs,
+    load_rubric, pack_sources, parse_citations, register_pack, smoke_ids, t1_gate,
+)
+from llm_workflow_eval.platform.preparation import preflight, verify_prepared
+
+GOOD = "## Architecture map\nModules use config.py:5.\n## Tech-debt inventory\nconfig.py:5 hardcodes a secret.\n## Risk register\nSecret leaks.\n## 30/60/90-day modernization plan\nRotate the secret."
+
+
+def test_exact_citation_boundaries_and_general_files():
+    assert ("config.py", 50, 50) in parse_citations("config.py:50")
+    assert ("config.py", 5, 5) not in parse_citations("config.py:50")
+    sources = {"another/module.py": "a\nb\n", "requirements.txt": "one\ntwo\n"}
+    manifest = {"sections": {"architecture": "architecture"}, "anchors": ["another/module.py:1"]}
+    result = t1_gate("## Architecture\nanother/module.py:2 requirements.txt:2", sources=sources, manifest=manifest)
+    assert result["passed"]
+    assert result["citation_coverage"]["hits"] == 0
+    assert not t1_gate("## Architecture\nunknown.py:2", sources=sources, manifest=manifest)["passed"]
+
+
+@pytest.mark.parametrize("replacement", ["config.py:0", "config.py:99999", "config.py:5-1", "invented.py:5"])
+def test_invalid_citations_block(replacement):
+    assert not t1_gate(GOOD.replace("config.py:5", replacement))["passed"]
+
+
+def test_sections_must_be_headings_and_oversized_not_truncated():
+    assert t1_gate(GOOD)["passed"]
+    assert not t1_gate(GOOD.replace("## ", ""))["passed"]
+    manifest = {"sections": {"architecture": "architect"}, "max_evidence_bytes": 10}
+    assert not t1_gate(GOOD, manifest=manifest)["checks"]["evidence_size"]
+
+
+def test_t1_candidate_only_receives_manifest_sources(tmp_path):
+    task = build_task(RunConfig(pack_id="t1", provider_id="mock"), data_dir=tmp_path)
+    prompt = task.dataset[0].input
+    assert "HIDDEN ANSWER KEY" not in prompt
+    assert "SOURCE DEBT-INVENTORY.md" not in prompt
+    assert all(f"SOURCE {name}" in prompt for name in fixture_sources())
+    assert task.dataset[0].id == "legacy-billing-review"
+
+
+def test_frozen_smoke_sizes_and_revisions():
+    assert len(smoke_ids("mmlu_pro")) == 28
+    assert len(smoke_ids("gsm8k")) == 20
+    assert len(set(smoke_ids("mmlu_pro"))) == 28
+    assert len(get_pack("gsm8k").revision) == 40
+    assert get_pack("gsm8k").metadata["parameters"]["fewshot"] == 10
+
+
+def test_missing_offline_assets_fail_before_calls(tmp_path):
+    config = RunConfig(pack_id="gsm8k", provider_id="mock", mode="offline")
+    result = preflight(config, tmp_path)
+    assert not result["ok"]
+    assert "not prepared" in result["errors"][0]
+
+
+def make_custom(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "different.py").write_text("x = 1\n")
+    (source / "prompt.md").write_text("Review this code with headings and exact citations.")
+    (source / "rubric.json").write_text(json.dumps({"id": "custom-rubric", "revision": "7", "items": [{"id": "valid", "kind": "predicate", "instructions": "Is this grounded?"}]}))
+    manifest = {"schema_version": 1, "id": "custom-pack", "name": "My review", "revision": "3", "files": ["different.py"], "prompt_file": "prompt.md", "rubric_file": "rubric.json", "sections": {"review": "review"}, "anchors": ["different.py:1"]}
+    (source / "manifest.json").write_text(json.dumps(manifest))
+    return source / "manifest.json"
+
+
+def test_custom_manifest_registered_snapshotted_and_loaded(tmp_path):
+    manifest = make_custom(tmp_path)
+    data = tmp_path / "data"
+    pack = register_pack(manifest, data)
+    assert pack.id == "custom-pack"
+    assert pack.rubric_revision == "7"
+    assert "custom-pack" in [item.id for item in list_packs(data)]
+    assert gate_for_pack("## Review\ndifferent.py:1", pack.id, data)["passed"]
+    assert load_rubric(pack.id, data_dir=data)["id"] == "custom-rubric"
+    task = build_task(RunConfig(pack_id=pack.id, provider_id="mock"), data_dir=data)
+    assert "different.py" in task.dataset[0].input
+    assert "billing.py" not in task.dataset[0].input
+    (manifest.parent / "different.py").write_text("changed original")
+    assert pack_sources(pack.id, data)["different.py"] == "x = 1\n"
+    with pytest.raises(ValueError, match="immutable"):
+        register_pack(manifest, data)
+    (data / "packs/custom-pack/fixture/different.py").write_text("tampered")
+    with pytest.raises(ValueError, match="changed"):
+        get_pack(pack.id, data_dir=data)
+
+
+def test_custom_manifest_rejects_traversal_and_python(tmp_path):
+    path = make_custom(tmp_path)
+    manifest = json.loads(path.read_text())
+    manifest["scorer_id"] = "os.system"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="registered"):
+        register_pack(path, tmp_path / "data")
+    manifest["scorer_id"] = "t1_gates"
+    manifest["files"] = ["../outside.py"]
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="regular file"):
+        register_pack(path, tmp_path / "data")
+
+
+def test_offline_factory_loader_requires_exact_prepared_request(tmp_path, monkeypatch):
+    import datasets
+    import socket
+    from llm_workflow_eval.platform.preparation import academic_cache
+    from llm_workflow_eval.platform.packs import ACADEMIC_REVISIONS
+    calls = []
+    def original(**kwargs):
+        calls.append(kwargs)
+        return datasets.Dataset.from_dict({"question": ["test"], "answer": ["#### 1"]})
+    monkeypatch.setattr(datasets, "load_dataset", original)
+    request = {"path": "openai/gsm8k", "data_dir": "main", "split": "test", "revision": ACADEMIC_REVISIONS["gsm8k"], "trust_remote_code": False}
+    with academic_cache(tmp_path, offline=False):
+        datasets.load_dataset(**request)
+    def forbidden(*args, **kwargs): raise AssertionError("External network forbidden")
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    with academic_cache(tmp_path, offline=True):
+        restored = datasets.load_dataset(**request)
+        assert restored[0]["question"] == "test"
+        with pytest.raises(ValueError, match="missing"):
+            datasets.load_dataset(**{**request, "split": "train"})
+        with pytest.raises(ValueError, match="pinned"):
+            datasets.load_dataset(**{**request, "revision": "main"})
+    assert len(calls) == 1

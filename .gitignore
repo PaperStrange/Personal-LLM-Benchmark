@@ -11,3 +11,9 @@ results/qualification/**/plant_manifest.json
 fixture/variants/
 dist/
 build/
+.venv/
+.pytest_cache/
+.bench-data/
+playwright-report/
+test-results/
+.bench-archive/

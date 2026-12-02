@@ -1,0 +1,2 @@
+# Unified patch fixtures require a leading context marker on blank lines.
+src/llm_workflow_eval/platform/verifier_assets/controls/*.diff -whitespace

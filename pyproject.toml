@@ -1,24 +1,49 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-workflow-eval"
-version = "0.1.0"
-description = "A 3-task workflow benchmark pack for LLM models and agent harnesses"
+version = "0.2.0"
+description = "A local Inspect AI benchmark application with auditable evidence and budgets"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Personal LLM Benchmark contributors" }]
 keywords = ["llm", "benchmark", "evaluation", "agent-harness"]
 urls = { Homepage = "https://github.com/PaperStrange/Personal-LLM-Benchmark" }
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "inspect-ai==0.3.294",
+  "inspect-evals==0.30.0",
+  "openai==3.26.0",
+  "fastapi>=0.115,<1",
+  "jinja2>=3.1,<4",
+  "uvicorn>=0.34,<1",
+  "pydantic>=2.10,<3",
+  "httpx>=0.28,<1",
+]
+
+[project.scripts]
+llm-bench = "llm_workflow_eval.platform.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "build>=1,<2", "playwright>=1.50,<2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"llm_workflow_eval.platform" = ["templates/*", "static/*", "assets/**/*", "assets/*", "verifier_assets/**/*", "verifier_assets/*"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["**/__pycache__/*", "**/*.pyc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

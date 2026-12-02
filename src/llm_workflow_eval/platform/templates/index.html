@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Saved runs · Local Benchmark{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">YOUR BENCHMARK WORKSPACE</p><h1>Saved runs</h1><p>Launch evaluations, inspect evidence, and pick up interrupted work.</p></div><a href="/new" class="button primary">New run <span aria-hidden="true">↗</span></a></div>
+<section class="panel" aria-label="Saved evaluation runs">
+<div class="section-heading"><h2>Evaluation history</h2><label class="button secondary import-label">Import bundle<input type="file" id="import-file" accept="application/json,.json" class="visually-hidden"></label></div>
+<p id="import-message" role="status" aria-live="polite"></p>
+{% if runs %}
+<div class="table-scroll"><table><thead><tr><th>Run / task</th><th>Model profile</th><th>Status</th><th>Created</th><th>Progress</th><th>Recorded metric</th></tr></thead><tbody>
+{% for run in runs %}{% set config = run.get('config', {}) %}{% set summary = run.get('summary', {}) %}
+<tr><td><a href="/runs/{{ run.get('id', run.get('run_id', '')) }}">{{ config.get('pack_id', run.get('pack_id', 'Imported run')) }}</a><small>{{ run.get('id', run.get('run_id', ''))[:12] }}</small></td><td>{{ config.get('provider_config', {}).get('candidate', {}).get('model', config.get('provider_id', run.get('provider_id', 'Unrecorded'))) }}</td><td><span class="status">{{ run.get('status', 'unknown') }}</span></td><td><time>{{ run.get('created_at', 'Unrecorded') }}</time></td><td>{{ summary.get('completed', summary.get('completed_rollouts', '—')) }} / {{ summary.get('total', summary.get('expected_rollouts', '—')) }}</td><td>{% if summary.get('metric_kind') == 'deterministic_gate' %}Gate passes: {{ summary.get('deterministic_passed', '—') }}{% else %}Successes: {{ summary.get('successes', '—') }}{% endif %}<small>Scored: {{ summary.get('scored', '—') }}</small></td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}
+<div class="empty-state"><span class="empty-icon" aria-hidden="true">▤</span><h3>Your evidence starts here</h3><p>No runs are saved yet. Choose a registered pack and provider, then check readiness before starting.</p><a href="/new" class="button secondary">Configure your first run</a></div>
+{% endif %}
+</section>
+{% endblock %}

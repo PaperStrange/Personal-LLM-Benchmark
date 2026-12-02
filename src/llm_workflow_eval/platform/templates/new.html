@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}New run · Local Benchmark{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CONFIGURE AN EVALUATION</p><h1>New run</h1><p>Select prepared tasks and registered providers. Preflight checks readiness before dispatch.</p></div></div>
+<form id="run-form" class="configuration-layout">
+<section class="panel"><div class="section-heading"><h2>Task &amp; provider</h2><span class="step-label">01</span></div>
+<div class="form-grid">
+<label class="full">Task pack<select name="pack_id" required>{% for pack in packs %}<option value="{{ pack.get('id', pack.get('pack_id', '')) }}" data-repeats="{{ pack.get('default_repeats', 3 if pack.get('id', pack.get('pack_id', '')).startswith('t1') else 1) }}">{{ pack.get('name', pack.get('title', pack.get('id', pack.get('pack_id', '')))) }}</option>{% endfor %}</select></label>
+<label>Candidate profile<select name="provider_id" required>{% for profile in profiles %}<option value="{{ profile.id }}">{{ profile.get('name', profile.id) }} · {{ profile.get('model', '') }}</option>{% endfor %}</select></label>
+<label>Mode<select name="mode"><option value="online">Online</option><option value="offline">Prepared offline</option></select></label>
+<label class="full">Judge profile<select name="judge_profile_id"><option value="">Deterministic gates only</option>{% for profile in profiles %}<option value="{{ profile.id }}">{{ profile.get('name', profile.id) }} · {{ profile.get('model', '') }}</option>{% endfor %}</select><span class="hint">Subjective scores remain unavailable without a qualified judge.</span></label>
+<label class="full">Sample IDs <span class="optional">optional</span><textarea name="sample_ids" rows="2" placeholder="Leave empty for the frozen smoke subset"></textarea><span class="hint">Separate IDs with commas or new lines. Full splits require explicit selection through the CLI.</span></label>
+</div>
+<div class="section-heading subsection"><h2>Limits &amp; budget</h2><span class="step-label">02</span></div>
+<div class="form-grid">
+<label>Repeats<input name="repeats" type="number" min="1" max="100" value="3" required></label>
+<label>Maximum output tokens<input name="max_tokens" type="number" min="1" value="2048" required></label>
+<label>Request timeout <span class="optional">seconds</span><input name="timeout_seconds" type="number" min="1" value="120" required></label>
+<label>Campaign budget <span class="optional">USD</span><input name="budget_usd" type="number" min="0" step="0.01" value="25" required></label>
+</div></section>
+<aside class="panel readiness"><p class="eyebrow">BEFORE YOU START</p><h2>Readiness check</h2><p>Checks registered components, prepared assets, provider settings, and budget requirements.</p><p class="hint">Candidate and judge calls share the campaign ledger. Local compute costs are not measured.</p><div id="preflight-result" class="readiness-result" aria-live="polite"><p>Check readiness after configuring your run.</p></div><div class="form-actions"><button type="button" class="button secondary" id="preflight">Check readiness</button><button type="submit" class="button primary" id="start-run" disabled>Start run</button></div><p id="form-message" role="status" aria-live="polite"></p></aside>
+</form>
+{% endblock %}

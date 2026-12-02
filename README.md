@@ -1,83 +1,119 @@
 # Personal LLM Benchmark
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![tests](https://github.com/PaperStrange/Personal-LLM-Benchmark/actions/workflows/tests.yml/badge.svg)](https://github.com/PaperStrange/Personal-LLM-Benchmark/actions/workflows/tests.yml)
-[![Evidence](https://img.shields.io/badge/claims-%5BREAL%5D%2F%5BSIM%5D%2F%5BOPEN%5D-blue.svg)](docs/methodology.md)
+A personal, local benchmark application built on Inspect AI. Launch evaluations in the browser or CLI, inspect saved attempts and native scores, cancel or explicitly resume work, and export evidence with its provenance and budget history.
 
-Evaluate new models and agent harnesses against **your** workflow — not the news cycle — without burning work time or subscription budget. Three workflow criteria, three concrete tasks, on a small synthetic fixture codebase. Every claim carries an evidence label: `[REAL]` genuinely executed, `[SIM]` fabricated input through real plumbing, `[OPEN]` unvalidated gap.
+The active release supports T1 project reviews and custom manifest packs, pinned MMLU-Pro/GSM8K tasks, optional local structured or OpenAI Decisions judges, and container verification of imported T2 v2 work. T3 and previous results remain labeled historical material. Live Agents execution is deferred.
 
-## The three tasks
+## Install and launch
 
-| Task | Criterion | What the candidate does |
-|---|---|---|
-| T1 | Plan & solve legacy; global project review for alignment | Onboard read-only to the fixture and write an architecture map, debt inventory, risk register, and 30/60/90-day plan |
-| T2 | Multi-agent co-working, efficient and disciplined | Implement `apply_discount` via 3 separate subagents: planner → implementer → reviewer |
-| T3 | Expandability: third-party plugins/agents/GitHub repos | Install one third-party plugin/skill/MCP server from GitHub and complete a real task with it |
-
-Fixture: `fixture/legacy-billing/` — a fictional invoicing service whose owner left in 2023. Synthetic and private: no public repo, no training footprint, contamination-resistant by construction.
-
-## Quickstart
+Python 3.12 and a POSIX host are required (the worker lock uses `fcntl`). The committed `uv.lock` pins the complete environment, including `inspect-ai==0.3.294`, `inspect-evals==0.30.0` and `openai==3.26.0`.
 
 ```bash
-# 1. Validate the evaluator itself (stdlib only, zero spend)
-python3 tests/run_all.py
-
-# Optional: install as a package for `import llm_workflow_eval`
-pip install -e .
-
-# 2. Run the free T0 gate on a candidate BEFORE any judge spend
-python3 src/llm_workflow_eval/judge/t0_checks.py --task T1 \
-  --candidate examples/t1-sample-candidate.md \
-  --inventory fixture/DEBT-INVENTORY.md \
-  --workdir fixture/legacy-billing
-# exit 0 required — fix the run and re-check if it fails
-
-# 3. Grade with Jev (cents per call)
-export TYPESAFE_API_KEY=...
-python3 src/llm_workflow_eval/judge/jev_judge.py \
-  --rubric rubrics/rubric-T1.json --candidate examples/t1-sample-candidate.md \
-  --inventory fixture/DEBT-INVENTORY.md --json-out results/t1-r1.json
+uv sync --locked --group dev
+uv run llm-bench --data-dir .bench-data serve
 ```
 
-See `examples/` for a runnable sample.
+Open `http://127.0.0.1:8765`. The Inspect viewer also starts on loopback port 8766; use `serve --viewer-port 0` to disable it or choose another port. The application binds to loopback, serves assets locally and protects mutation requests. It is intended for one user and one active job. Its three screens are saved runs (`/`), configuration and preflight (`/new`), and progress/evidence (`/runs/{id}`).
 
-## The funnel: evaluate many, pay for few
+For a no-cost application smoke run:
 
-| Stage | Cost | What |
-|---|---|---|
-| 0 — Reuse public data | $0 | Pre-screen on DeepSWE / Artificial Analysis leaderboards; kill obvious losers |
-| 1 — Free-tier smoke tests | $0 | One T1 run per survivor on free tiers (GPT Luna, Gemini) |
-| 2 — Jev-graded pack runs | cents | T1–T3 on finalists, graded by `jev_judge.py` |
-| 3 — Deep runs (gated) | $$ | Top 1–2 tuples only: `--repeat 5+`, senior spot checks, credit check first |
-
-## Methodology (summary)
-
-**Tier order: T0 → Jev → senior.** `t0_checks.py` is the free deterministic hard gate (section presence, `file:line` refs within bounds, ≥1 ref required since gate v2). A T0 pass buys one Jev call; the senior judge only sees sampled runs plus low-confidence items. **Baselines:** run each task once raw, no harness — the delta is the harness's measured contribution. **Repeats:** minimum 3 per (task, candidate); report **pass@k** (capability) and **pass^k** (reliability) — single runs mean nothing. **Calibration ritual:** log senior spot-checks, recalibrate quarterly.
-
-Full methodology, threats-to-validity, and the research survey: [`docs/`](docs/).
-
-## Layout
-
-```
-src/llm_workflow_eval/   the machinery (judge, drivers)
-tasks/  rubrics/  fixture/   the benchmark definition
-docs/      methodology and runbooks
-tests/     the pack's own regression suite ("eval the evals")
-results/   curated qualification evidence
-examples/  runnable examples
-dashboard/  admin dashboard (ngx-admin: overview, gates, results pages)
+```bash
+uv run llm-bench --data-dir .bench-data run \
+  --pack t1 --provider mock --mode offline --repeats 1
 ```
 
-## Citation
+`mock` produces **simulation** evidence, not model-quality measurements. Its canned answer may fail deterministic gates; that is an observed result, not an application failure. T1 defaults to three repeats and academic packs to one.
 
-```bibtex
-@misc{personal-llm-benchmark-2026,
-  title = {Personal LLM Benchmark: A 3-Task Workflow Eval Pack for Models and Agent Harnesses},
-  howpublished = {\url{https://github.com/PaperStrange/Personal-LLM-Benchmark}},
-  year = {2026}
-}
+## Providers and judges
+
+Put registered profiles in `.bench-data/profiles.json` before launching the service. A provisioned Ollama model can use:
+
+```json
+[
+  {
+    "id": "my-local",
+    "model": "ollama/llama3.2",
+    "kind": "local",
+    "base_url": "http://127.0.0.1:11434",
+    "offline": true,
+    "max_input_tokens": 32768
+  }
+]
 ```
 
-## License
+Model weights are provisioned separately. Local endpoints must be explicit loopback URLs. Local compute costs are unmeasured; configured API charges are accounted separately. The built-in `ollama` profile points at the same endpoint and requires that model to be installed.
 
-MIT — see [LICENSE](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+API profiles use Inspect model names, `kind: "api"`, an `api_key_env` reference, known `input_price_per_million` and `output_price_per_million` values, and a verified request bound (`metadata.bounded_request: true`). Secrets are resolved server-side from environment variables. Never put credential values in profiles or run configuration. Preflight rejects unknown pricing and unsupported/unbounded paid semantics.
+
+Use `--judge PROFILE_ID` independently of `--provider PROFILE_ID`. A local OpenAI-compatible structured judge uses `metadata.adapter: "structured"` with its model and `/v1` endpoint. Decisions uses `metadata.adapter: "decisions"`, the supported Decisions model, an API credential reference and a verified provider-enforced `metadata.max_request_cost_usd`. Decisions has no SDK output-token limit: do not assert bounded semantics unless your provider arrangement actually guarantees them. SDK retries and explicit prompt-cache writes are disabled. When usage reports cache reads or writes, configure verified `metadata.cached_input_price_per_million` and `metadata.cache_write_price_per_million` total token rates, including applicable regional rates. Missing applicable pricing keeps the reservation uncertain and the charge unavailable; it is never recorded as zero.
+
+T1 deterministic failures prevent judge calls. Without a judge, subjective scores are unavailable. Decisions probabilities are preserved as fractional rubric values, never represented as judge confidence. Judge qualification remains provisional pending real controls.
+
+## Prepare and run academic packs
+
+Prepare while connected, preserving the resulting Hugging Face cache directories:
+
+```bash
+uv run llm-bench --data-dir .bench-data prepare t1 mmlu_pro gsm8k
+uv run llm-bench --data-dir .bench-data run \
+  --pack mmlu_pro --provider my-local --mode offline --preflight
+uv run llm-bench --data-dir .bench-data run \
+  --pack mmlu_pro --provider my-local --mode offline
+uv run llm-bench --data-dir .bench-data run \
+  --pack gsm8k --provider my-local --mode offline
+```
+
+Smoke selections are frozen at 28 MMLU-Pro cases (two per subject) and 20 GSM8K cases. `--full` explicitly selects the pinned full split; `--sample-id ID` may be repeated for an explicit selection. Upstream task parameters and scorers are retained, including GSM8K's few-shot examples. No aggregate score combines these native academic metrics with workflow gates.
+
+Missing assets fail preflight before model calls. Offline mode disables dataset downloads and cloud profiles; it requires a prepared cache and reachable local model. Browsing and exporting saved evidence require neither a model nor networking.
+
+## Lifecycle and evidence
+
+```bash
+uv run llm-bench --data-dir .bench-data list
+uv run llm-bench --data-dir .bench-data show RUN_ID
+uv run llm-bench --data-dir .bench-data cancel RUN_ID
+uv run llm-bench --data-dir .bench-data resume RUN_ID
+uv run llm-bench --data-dir .bench-data grade RUN_ID
+uv run llm-bench --data-dir .bench-data export RUN_ID evidence.json
+uv run llm-bench --data-dir .bench-archive import evidence.json
+```
+
+Regrading retains the saved judge configuration and original rollout identity. Changed configurations require a new run. Resume keeps completed samples and budget history, creating linked attempts only for unfinished work. Restart marks unfinished jobs interrupted and requires explicit resume. Imported bundles are read-only archives with original provenance; importing does not authenticate a submitter's claims.
+
+The default $25 application ledger is shared across candidate calls, judge calls, resume and regrading. Bounded cost is reserved before dispatch. Ambiguous timeouts retain reservations. Successes, failures, unscored cases, coverage and uncertain spend remain visible. A budget stop is administrative and unscored. The bound depends on correct configured prices and provider limits, not an unconditional billing guarantee.
+
+Inspect logs are stored under `DATA_DIR/logs`. Use the run screen's viewer command or:
+
+```bash
+uv run inspect view --host 127.0.0.1 --port 8766 \
+  --log-dir .bench-data/logs --recursive --no-trust-content
+```
+
+## Custom workflow packs and T2 imports
+
+Register a trusted local T1-style manifest with `llm-bench --data-dir .bench-data prepare --manifest path/to/manifest.json`. It specifies an immutable ID/revision, source filenames, prompt, rubric, section checks and citation anchors. Only registered scorers run; the browser cannot provide Python imports or commands. See [custom packs](docs/custom-packs.md).
+
+T2's [v2 contract](tasks/T2-v2.md) defines current-total discounts, compounding, half-up cents, rejection without mutation and unrelated-field preservation. Prepare its verifier explicitly, then import a submission:
+
+```bash
+uv run llm-bench --data-dir .bench-data prepare --verifier
+uv run llm-bench --data-dir .bench-data import path/to/submission --t2
+```
+
+The patch is applied and executed only inside a non-root, network-disabled, resource-limited Docker container. Trusted tests determine functionality; plans, reviews and optional exported Agents traces retain submitted provenance. See [verifier preparation and controls](verifier/README.md). Docker absence yields an infrastructure failure, never verified correctness.
+
+## Validation and interpretation
+
+```bash
+uv run pytest tests -q
+uv build
+```
+
+CI includes portable evaluator tests, provider contracts, real Chromium launch-to-result, and a wheel installed outside the checkout. See [release validation](docs/release-validation.md) for actual checks and environmental limits. Mock tests establish software behavior; live APIs, a provisioned local model and Docker must be exercised independently before claiming those integrations verified.
+
+The fixture is synthetic and public; no contamination guarantee is made. Three T1 repeats and academic smoke subsets do not establish reliability, superiority or an overall ranking. See [methodology](docs/methodology.md), [implementation plan](docs/plans/inspect-benchmark-platform.md) and [backlog](docs/backlog.md).
+
+`dashboard/`, legacy drivers and `results/` preserve historical material. They are not the active application or a source of current benchmark rankings. Old scores are not silently reinterpreted.
+
+MIT — see [LICENSE](LICENSE).

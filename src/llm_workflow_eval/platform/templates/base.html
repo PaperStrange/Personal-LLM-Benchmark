@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}Local Benchmark{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body data-page="{{ page }}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a href="/" class="brand"><span class="brand-symbol" aria-hidden="true">▥</span> Local Benchmark</a>
+  <nav aria-label="Main navigation"><a href="/" {% if page == 'runs' %}aria-current="page"{% endif %}>Saved runs</a><a href="/new" {% if page == 'new' %}aria-current="page"{% endif %}>New run</a></nav>
+  <span class="local-badge">Personal workspace</span>
+</header>
+<main id="main">{% block content %}{% endblock %}</main>
+<footer>Evidence stays on this computer. Smoke subsets are exploratory; scores are specific to their task and rubric.</footer>
+</body>
+</html>

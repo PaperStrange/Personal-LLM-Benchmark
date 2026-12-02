@@ -1,3 +1,5 @@
+> Historical v1 runbook. For the active Inspect application, use the [root README](../README.md), [v2 methodology](methodology.md) and [release validation](release-validation.md). Legacy driver commands below are retained for archival context.
+
 # Stage −1 Qualification Runbook
 
 **Status: NOT STARTED (2026-09-30).** This runbook turns the seven

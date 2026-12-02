@@ -1,3 +1,5 @@
+> Historical archive: this Angular dashboard contains illustrative/manual data and is no longer the active application. Use `llm-bench serve` for saved run records. Historical score and test-count claims are not release validation.
+
 # Benchmark Admin Dashboard
 
 Admin dashboard for the Personal LLM Benchmark, built on the

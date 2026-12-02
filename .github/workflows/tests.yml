@@ -1,0 +1,60 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LLM_BENCH_REQUIRE_BROWSER: "1"
+      HF_HUB_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Install locked Python 3.12 environment
+        run: uv sync --locked --python 3.12 --group dev
+      - name: Prepare headless Chromium
+        run: uv run playwright install --with-deps chromium
+      - name: Prepare the restricted Docker verifier
+        run: uv run llm-bench --data-dir "$RUNNER_TEMP/llm-bench-verifier" prepare t2 --verifier
+      - name: Portable evaluator, provider contracts, browser and Docker acceptance
+        env:
+          LLM_BENCH_DOCKER_TESTS: "1"
+        run: uv run pytest tests -q
+      - name: Build distributable
+        run: uv build
+      - name: Install wheel and run outside the checkout
+        shell: bash
+        run: |
+          uv venv "$RUNNER_TEMP/llm-bench-wheel"
+          uv pip install --python "$RUNNER_TEMP/llm-bench-wheel/bin/python" dist/*.whl
+          mkdir -p "$RUNNER_TEMP/llm-bench-outside"
+          cd "$RUNNER_TEMP/llm-bench-outside"
+          "$RUNNER_TEMP/llm-bench-wheel/bin/llm-bench" --help
+          "$RUNNER_TEMP/llm-bench-wheel/bin/python" - <<'PY'
+          from importlib.resources import files
+          from llm_workflow_eval.platform.contracts import RunConfig
+          from llm_workflow_eval.platform.service import BenchmarkService
+          from llm_workflow_eval.platform.web import create_app
+          service = BenchmarkService("./runs")
+          packs = service.list_packs()
+          assert packs, "installed task assets must be available"
+          assert create_app(service=service)
+          run = service.start(RunConfig(pack_id="t1", provider_id="mock", repeats=1), background=False)
+          saved = service.get_run(run["id"])
+          assert saved["status"] == "completed", saved
+          assert saved["config"]["evidence_class"] == "simulation"
+          assert len(saved["attempts"]) == 1, saved
+          assert files("llm_workflow_eval.platform").joinpath("templates", "index.html").is_file()
+          print("Installed CLI, application, assets, and simulated Inspect execution work outside the checkout.")
+          PY

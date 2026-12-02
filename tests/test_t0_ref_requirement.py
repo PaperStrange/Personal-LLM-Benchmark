@@ -1,18 +1,11 @@
-"""PROPOSAL regression tests: T0 must require >=1 file:line ref (T1).
-
-These tests assert the DESIRED behavior (gate v2). They FAIL against the
-current src/llm_workflow_eval/judge/t0_checks.py (gate v1, zero refs pass vacuously) and PASS
-after applying ./t0_ref_requirement.patch. Awaiting Sakura's nod before
-anything moves. No retroactive reclassification of completed runs.
-"""
+"""Portable regressions for T0's requirement of at least one file:line ref."""
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
-PACK = os.path.expanduser(
-    "~/workspace/your_files/llm-workflow-eval-pack")
+PACK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T0 = os.path.join(PACK, "src", "llm_workflow_eval", "judge", "t0_checks.py")
 FIXTURE = os.path.join(PACK, "fixture", "legacy-billing")
 INVENTORY = os.path.join(PACK, "fixture", "DEBT-INVENTORY.md")

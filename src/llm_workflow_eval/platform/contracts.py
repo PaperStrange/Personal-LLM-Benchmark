@@ -1,0 +1,207 @@
+"""Versioned data contracts shared by the CLI, browser and execution adapters."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_id() -> str:
+    return uuid4().hex
+
+
+def validate_id(value: str) -> str:
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ValueError("IDs must be canonical 32-character hexadecimal safe opaque identifiers")
+    return value
+
+
+def digest(value: Any) -> str:
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    if isinstance(value, bytes):
+        encoded = value
+    else:
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    schema_version: Literal[1] = 1
+
+
+class TaskPack(Contract):
+    id: str = Field(min_length=1)
+    name: str
+    revision: str
+    kind: Literal["t1", "t2", "academic", "archive"]
+    description: str = ""
+    prompt: str = ""
+    fixture_files: list[str] = Field(default_factory=list)
+    fixture_digest: str = ""
+    sample_ids: list[str] = Field(default_factory=list)
+    scorer_id: str = "deterministic"
+    rubric_id: str = "none"
+    rubric_revision: str = "1"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("fixture_files")
+    @classmethod
+    def relative_files(cls, files: list[str]) -> list[str]:
+        from pathlib import PurePosixPath
+        for name in files:
+            path = PurePosixPath(name)
+            if not name or path.is_absolute() or ".." in path.parts or "\\" in name:
+                raise ValueError("fixture files must be relative paths without traversal")
+        if len(files) != len(set(files)):
+            raise ValueError("fixture files must be unique")
+        return files
+
+
+class ProviderProfile(Contract):
+    id: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    kind: Literal["local", "api", "mock"] = "local"
+    base_url: str | None = None
+    api_key_env: str | None = None
+    input_price_per_million: float | None = Field(default=None, ge=0)
+    output_price_per_million: float | None = Field(default=None, ge=0)
+    max_input_tokens: int = Field(default=32768, gt=0)
+    offline: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def simulation_backend_matches_provenance(self) -> "ProviderProfile":
+        if self.model.startswith("mockllm/") != (self.kind == "mock"):
+            raise ValueError("mockllm models must use kind='mock'; mock profiles must use a mockllm model")
+        return self
+
+    @field_validator("api_key_env")
+    @classmethod
+    def environment_reference(cls, name: str | None) -> str | None:
+        import re
+        if name is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("api_key_env must name an environment variable")
+        return name
+
+
+class RunConfig(Contract):
+    pack_id: str = Field(min_length=1)
+    provider_id: str = Field(min_length=1)
+    judge_profile_id: str | None = None
+    mode: Literal["online", "offline"] = "online"
+    sample_ids: list[str] = Field(default_factory=list)
+    repeats: int = Field(default=3, ge=1, le=100)
+    max_tokens: int = Field(default=2048, ge=1, le=1000000)
+    timeout_seconds: float = Field(default=120, gt=0, le=86400)
+    budget_usd: float = Field(default=25, ge=0)
+    seed: int = 0
+    task_revision: str = "1"
+    fixture_digest: str = ""
+    harness_revision: str = "inspect-v1"
+    rubric_id: str = "none"
+    rubric_revision: str = "1"
+    evidence_class: Literal["real", "simulation", "imported", "historical", "experimental"] = "real"
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("sample_ids")
+    @classmethod
+    def unique_samples(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("sample IDs must be unique")
+        return value
+
+    @property
+    def cohort_digest(self) -> str:
+        """Every dimension affecting interpretation participates in comparisons."""
+        return digest({key: value for key, value in self.model_dump(mode="json").items()
+                       if key not in {"budget_usd", "repeats", "metadata"}})
+
+
+AttemptStatus = Literal["pending", "running", "completed", "failed", "cancelled", "interrupted",
+                        "candidate_failure", "infrastructure_failure", "budget_stopped"]
+
+
+class AttemptRecord(Contract):
+    id: str = Field(default_factory=new_id)
+    run_id: str
+    campaign_id: str
+    rollout_id: str
+    parent_attempt_id: str | None = None
+    sample_id: str
+    repeat_index: int = Field(default=0, ge=0)
+    status: AttemptStatus = "running"
+    created_at: str = Field(default_factory=utc_now)
+    completed_at: str | None = None
+    artifact_digests: dict[str, str] = Field(default_factory=dict)
+    config_digest: str
+    output: str = ""
+    error: str | None = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("id", "run_id", "campaign_id", "rollout_id")
+    @classmethod
+    def safe_identity(cls, value: str) -> str:
+        return validate_id(value)
+
+    @field_validator("parent_attempt_id")
+    @classmethod
+    def safe_parent(cls, value: str | None) -> str | None:
+        return validate_id(value) if value is not None else None
+
+
+class JudgeResult(Contract):
+    grading_id: str = Field(default_factory=new_id)
+    attempt_id: str = ""
+    rollout_id: str = ""
+    created_at: str = Field(default_factory=utc_now)
+    judge_id: str = "deterministic"
+    rubric_id: str = "none"
+    rubric_revision: str = "1"
+    status: Literal["completed", "unavailable", "failed"] = "completed"
+    scores: dict[str, float | None] = Field(default_factory=dict)
+    passed: bool | None = None
+    deterministic_pass: bool | None = None
+    raw_response: dict[str, Any] = Field(default_factory=dict)
+    usage: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+    evidence_class: Literal["real", "simulation", "imported", "historical", "experimental"] = "real"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("grading_id")
+    @classmethod
+    def safe_grading_id(cls, value: str) -> str:
+        return validate_id(value)
+
+    @field_validator("attempt_id", "rollout_id")
+    @classmethod
+    def safe_source_id(cls, value: str) -> str:
+        return validate_id(value) if value else value
+
+    @model_validator(mode="after")
+    def failed_gate_cannot_pass(self) -> "JudgeResult":
+        if self.deterministic_pass is False and self.passed is True:
+            raise ValueError("a failed deterministic gate cannot produce a passing result")
+        if self.status != "completed" and self.passed is True:
+            raise ValueError("an unavailable or failed grade cannot pass")
+        return self
+
+
+def require_compatible(configs: list[RunConfig]) -> str:
+    if not configs:
+        raise ValueError("at least one comparison configuration is required")
+    cohorts = {config.cohort_digest for config in configs}
+    if len(cohorts) != 1:
+        raise ValueError("incompatible comparison groups: task, fixture, model, harness, rubric, judge and evidence must match")
+    return next(iter(cohorts))
