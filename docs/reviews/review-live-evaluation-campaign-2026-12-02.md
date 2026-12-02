@@ -39,9 +39,9 @@ is 17,501 bytes. All findings applied in the revised plan.
 - **A10 (harness contribution):** applied: `HarnessReport` for `gpt-6-luna`
   only, on gate pass rate, citation coverage, cost and latency.
 - **A11 (tool definitions in the input bound):** applied in L-4.
-- **A12 (controls that chose the layout):** applied: held-out controls derived
-  from the live review by an author who has not seen probe scores; both sets
-  must pass.
+- **A12 (controls that chose the layout):** applied: a held-out control set by
+  an author who has not seen probe scores (final form in R4); both sets must
+  pass.
 - **A13 / M6 (v1 rules):** applied: the Measurement design states the rules,
   defines a complete candidate, and decision D15 lists the departures from v1.
 - **A14 (item coupling):** applied in Limits; per-item scores shown beside
@@ -75,11 +75,53 @@ Read in full and applied as the plan's Measurement design: S1 Anthropic
 "Demystifying evals for AI agents"; S2 Anthropic "Infrastructure noise in
 agentic coding evals"; S3 OpenAI "Separating signal from noise in coding
 evaluations"; S4 Miller, "Adding Error Bars to Evals" (arXiv 2411.00640),
-whose verbatim text covered Sections 1–6; its appendices were not read in
-full and the plan uses no appendix formula.
+Sections 1–6 and Appendices A–C (the appendices read by the mistake-hunt
+reviewer during re-verification).
+
+## Re-verification
+
+Mistake-hunt re-check of `d65cbee`: M1–M16 resolved; APPROVE WITH FIXES with
+ten further findings, all applied:
+
+- **N1:** the detectable effect matches the plan's t-based ordering test
+  (see R1 for the final form).
+- **N2:** the scale campaign orders one candidate, so E-2's reversal check
+  stays open (D11).
+- **N3:** `llm-bench campaign run` executes one round at a time, at least two
+  hours apart.
+- **N4:** probe spend bound $0.0179.
+- **N5:** the item-coupling limit cites only the byte-identical inventories.
+- **N6:** backlog story statuses and sprint mapping.
+- **N7:** S4 appendices recorded as read.
+- **N8:** T1 pack revision 3 for the L-1 gate changes.
+- **N9:** `tests/test_rotation.py` keeps rotation and anchor checks only.
+- **N10:** L-1 test wording.
+
+Adversarial re-check of `d65cbee`: A1–A15 resolved; APPROVE WITH FIXES with
+eleven further findings, all applied:
+
+- **R1:** the planning detectable effect comes from the noncentral t at
+  2(K − 1) degrees of freedom: δ ≈ 0.126 at K = 3 (operator recomputed with
+  scipy 1.18.1: 0.1259; a true difference of 0.094 has power 0.57). δ is a
+  planning quantity; the Welch interval alone decides groups.
+- **R2:** binary measures as counts with Clopper–Pearson intervals and Fisher
+  exact tests; zero-variance arms print "interval not estimable".
+- **R3:** the scale report gives a per-candidate size effect and no crossover
+  claim.
+- **R4:** the held-out known-good review is written from sources and answer
+  key; the `gpt-6-luna` review stays a size probe only.
+- **R5:** a reference review per T1 pack and check Q10 for top-level
+  reachability.
+- **R6:** a task-validity audit before each pack's first reported run.
+- **R7:** composite means run over all planned rollouts, unusable scored 0.
+- **R8:** `llm-bench regrade-campaign` with derived read-only runs.
+- **R9:** `t2-run` and `t3` sandboxes declare a reservation and a separate
+  upper limit.
+- **R10:** Latin-square round order.
+- **R11:** S4 appendices recorded as read (with N7).
 
 ## Standing
 
 The plan's scope and deliverables stand. The revision changes the judge
 sizing, budget enforcement, comparison rules, test rules and calibration set
-sizing, and adds the pre-declared detectable effect (≈ 0.094 at K = 3).
+sizing, and adds the planning detectable effect (≈ 0.126 at K = 3).

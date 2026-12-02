@@ -34,17 +34,17 @@ Deferred: live Agents runner and recovery, automated T2 orchestration, T3 instal
 
 ## Live evaluation sprint
 
-Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/review-live-evaluation-campaign-2026-12-02.md), [live probes](../results/live-probes-2026-12-02/README.md). OpenAI spend approved for the sprint: $11 (2026-12-02); probes spent at most $0.0178.
+Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/review-live-evaluation-campaign-2026-12-02.md), [live probes](../results/live-probes-2026-12-02/README.md). OpenAI spend approved for the sprint: $11 (2026-12-02); probes spent at most $0.0179.
 
 | ID | Deliverable | Backlog items | Acceptance evidence | Status |
 |---|---|---|---|---|
 | L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | SPRINT |
 | L-2 | Judge qualification with development, held-out, null and size controls | C-1, C-2 | `qualified` record for `gpt-6-luna-decisions` on `t1` | SPRINT (Decisions passed Q1–Q9 3/3 on the development controls in the 2026-12-02 probe) |
 | L-3 | Calibration tooling, pass@k estimators, cross-judge report | C-3, B-3, F-2, E-1 | Tooling exercised on Campaign 1 outputs | SPRINT (human grades and the further campaign: decision D5) |
-| L-4 | Campaign plans, measures, report engine with intervals, charts | A-4, E-3, D-2 | Estimator, report and Chromium tests; budget-refusal campaign | SPRINT |
+| L-4 | Campaign plans, measures, report engine with intervals, charts | E-3, D-2 | Estimator, report and Chromium tests; budget-refusal campaign | SPRINT |
 | L-5 | Campaign 1: T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` | D-1, D-2 | `results/campaign-1/` bundle, report, transcript review | SPRINT |
 | L-6 | Scale pack and campaign; labor and value tooling | E-2, A-7, F-1 | `t1-large-v1` qualification and scale report | SPRINT |
-| L-7 | Live Agents runner and PTC comparison | G-2 (harness runner) | Live tests, PTC and harness reports | SPRINT |
+| L-7 | Live Agents runner and PTC comparison | — | Live tests, PTC and harness reports | SPRINT |
 | L-8 | Automated T2 orchestration, damage items, planting in the package | B-2 | CI Docker controls; live `t2-run` per adapter on a Docker host | SPRINT (live attempts: decision D8) |
 | L-9 | T3 installation pack; Ruflo profile | G-2 | CI T3 tests; live `t3` and Ruflo `gate-probe` evidence | SPRINT (live attempts: decision D8) |
 | L-10 | Legacy conversion, archive tags, documentation repairs | — | Conversion and link tests | SPRINT |
@@ -62,15 +62,15 @@ Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/revie
 | A-4 | Within-tie ordering rule: tie-band candidates ordered by measured `cost_usd`, then latency; quality-per-dollar governs ONLY when budget binds or scores tie in-band | P0 | DONE (Sprint 1, 2026-10-14) |
 | A-5 | Persist the $25 campaign cap in methodology/runbook (currently a chat decision only) | P0 | DONE (Sprint 1, 2026-10-14) |
 | A-6 | `post_training` lineage field per candidate; test correlation after 2+ campaigns, drop if null | P0 | DONE (Sprint 1, 2026-10-14) |
-| A-7 (issue #2) | Per-task price proxies + value-weighted scores (re-run the ranked list under value weights, report flips) | P2 | TODO (Tier 3) |
+| A-7 (issue #2) | Per-task price proxies + value-weighted scores (re-run the ranked list under value weights, report flips) | P2 | SPRINT (L-6 tooling; proxies: decision D6) |
 
 ## Epic B — Governance
 
 | ID | Story | Priority | Status |
 |---|---|---|---|
 | B-1 | Senior gate with bootstrap clause: first 6 senior spot-checks exempt and establish the baseline; gate applies thereafter | P0 | DONE (Sprint 1, 2026-10-14) |
-| B-2 (issue #3) | T2 negative-weight damage items (no pre-existing tests broken, no unrelated files modified) with clip-at-zero handling; hard gate: diff applies cleanly | P1 | TODO (Tier 2) |
-| B-3 (issue #4) | Calibration as convergence loop: on disagreement, fix rubric/judge wording, re-run, bank the resolution | P1 | TODO (Tier 2) |
+| B-2 (issue #3) | T2 negative-weight damage items (no pre-existing tests broken, no unrelated files modified) with clip-at-zero handling; hard gate: diff applies cleanly | P1 | SPRINT (L-8) |
+| B-3 (issue #4) | Calibration as convergence loop: on disagreement, fix rubric/judge wording, re-run, bank the resolution | P1 | SPRINT (L-3) |
 
 ## Epic C — Provider-independent judge qualification
 
@@ -91,23 +91,23 @@ Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/revie
 
 | ID | Story | Priority | Status |
 |---|---|---|---|
-| E-1 (issue #10) | pass@4 as headline — needs Sakura's budget sign-off (+33% judge spend) | P1 | TODO (Tier 2) |
-| E-2 (issue #11) | Input-scale stratification: T1 at two fixture sizes; watch for rank crossovers (if crossovers appear, single-ranked-list format is wrong) | P1 | TODO (Tier 2) |
+| E-1 (issue #10) | pass@4 as headline — needs Sakura's budget sign-off (+33% judge spend) | P1 | SPRINT (L-3 estimators; repeats: decision D10) |
+| E-2 (issue #11) | Input-scale stratification: T1 at two fixture sizes; watch for rank crossovers (if crossovers appear, single-ranked-list format is wrong) | P1 | SPRINT (L-6; reversal check needs two ordered candidates: decision D11) |
 | E-3 (issue #12) | Automated candidate-side cost/latency logging: `engine.py` records tokens, cost and attempt wall time; L-4 adds provider call duration, sample timing, cache and reasoning tokens | P1 | SPRINT (L-4) |
 
 ## Epic F — Deferred (human time or judgment)
 
 | ID | Story | Priority | Status |
 |---|---|---|---|
-| F-1 (issue #13) | Human labor-time baselines for the value-weighted comparison | P2 | TODO (Tier 3) |
-| F-2 (issue #14) | Second cheap judge on a sample (cross-judge agreement) | P2 | TODO (Tier 3) |
+| F-1 (issue #13) | Human labor-time baselines for the value-weighted comparison | P2 | SPRINT (L-6 tooling; baselines: decision D6) |
+| F-2 (issue #14) | Second cheap judge on a sample (cross-judge agreement) | P2 | SPRINT (L-3; starts with a second qualified judge) |
 
 ## Epic G — Harness candidates
 
 | ID | Story | Priority | Status |
 |---|---|---|---|
 | G-1 | Ruflo zero-spend dry run (see `docs/knowledge/ruflo-harness-brief.md`): verify tree + license + Mods docs, exercise CLI with no model calls, T2-shaped dry run on synthetic fixture, pass/fail + kill criteria | P1 | DONE (zero-spend scope only; substance criteria → G-2; report: `docs/knowledge/ruflo-dry-run-g1-report.md`, review: `docs/reviews/review-ruflo-g1-2026-10-28.md`) |
-| G-2 (issue #15) | Ruflo live evaluation (pairs with candidate models; grading still needs C-1) | P1 | BLOCKED (on C-1 + fuel gauge + enforce-mode rules authored + T2 run design inside Claude Code/Codex) |
+| G-2 (issue #15) | Ruflo live evaluation (pairs with candidate models; grading still needs C-1) | P1 | SPRINT (L-9; live attempts: decision D8) |
 
 ## Done (reference — the validated past)
 

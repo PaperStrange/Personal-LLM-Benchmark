@@ -2,14 +2,14 @@
 
 Real OpenAI API calls made while planning the [live evaluation campaign](../../docs/plans/live-evaluation-campaign.md). Every file here is **[REAL]** execution evidence at commit `e524d51` (platform code unchanged from `6cf853f`). The judge control texts are authored inputs.
 
-Spend for all probes: at most **$0.0178** of the $11 OpenAI budget approved for the iteration.
+Spend for all probes: at most **$0.0179** of the $11 OpenAI budget approved for the iteration.
 
 | Probe | Spend (USD) | Source of the figure |
 |---|---|---|
 | T1 candidate run, `gpt-6-luna` | 0.004512 | application ledger |
 | Decisions judge, adapter layout, 6 controls × 1 | 0.004710 | application ledger |
 | Decisions judge, numbered layout, 6 controls × 3 | 0.006776 | application ledger |
-| Agents API sessions (3) | ≤ 0.001818 | turn usage × Standard price where reported; 6,967 input tokens at the cache-write rate plus 5 output tokens ($0.000873) where usage was not reported or not retained |
+| Agents API sessions (3) | ≤ 0.001820 | turn usage × Standard price where reported; 6,967 input tokens at the cache-write rate plus 5 output tokens ($0.000873) where usage was not reported or not retained |
 
 ## Files
 
