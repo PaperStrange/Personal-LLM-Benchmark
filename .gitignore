@@ -17,3 +17,5 @@ build/
 playwright-report/
 test-results/
 .bench-archive/
+# 本地中间结果目录（TMPDIR 指向这里，替代 /tmp）
+.scratch/
