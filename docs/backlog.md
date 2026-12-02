@@ -4,7 +4,7 @@
 
 **Maintained:** every sprint planning moves items between
 Backlog → Sprint → Done; nothing is planned from scratch twice. Statuses:
-`TODO`, `SPRINT`, `BLOCKED`, `DONE`. Updated 2026-12-02. Historical stories retain their original scope; the active reconstruction sprint below supersedes obsolete release assumptions.
+`TODO`, `SPRINT`, `BLOCKED`, `DONE`. Updated 2026-12-02. Historical stories retain their original scope; the live evaluation sprint below is the active sprint.
 
 **How to use this file.** Sprint planning = pick the top ready items off this
 backlog, move them into that sprint's plan, and write acceptance criteria. When
@@ -29,6 +29,26 @@ Source: [accepted plan](plans/inspect-benchmark-platform.md). Acceptance evidenc
 | I-8 | CI, honest docs and release checks | Portable suite, browser acceptance and installed package checks | DONE (remote CI result separate) |
 
 Deferred: live Agents runner and recovery, automated T2 orchestration, T3 installation, charting, browser task editing, automatic calibration and broad legacy conversion. Existing GitHub issue references remain historical tracking links; this file is the updated implementation backlog.
+
+---
+
+## Live evaluation sprint
+
+Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/review-live-evaluation-campaign-2026-12-02.md), [live probes](../results/live-probes-2026-12-02/README.md). OpenAI spend approved for the sprint: $11 (2026-12-02); probes spent at most $0.0178.
+
+| ID | Deliverable | Backlog items | Acceptance evidence | Status |
+|---|---|---|---|---|
+| L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | SPRINT |
+| L-2 | Judge qualification with development, held-out, null and size controls | C-1, C-2 | `qualified` record for `gpt-6-luna-decisions` on `t1` | SPRINT (Decisions passed Q1–Q9 3/3 on the development controls in the 2026-12-02 probe) |
+| L-3 | Calibration tooling, pass@k estimators, cross-judge report | C-3, B-3, F-2, E-1 | Tooling exercised on Campaign 1 outputs | SPRINT (human grades and the further campaign: decision D5) |
+| L-4 | Campaign plans, measures, report engine with intervals, charts | A-4, E-3, D-2 | Estimator, report and Chromium tests; budget-refusal campaign | SPRINT |
+| L-5 | Campaign 1: T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` | D-1, D-2 | `results/campaign-1/` bundle, report, transcript review | SPRINT |
+| L-6 | Scale pack and campaign; labor and value tooling | E-2, A-7, F-1 | `t1-large-v1` qualification and scale report | SPRINT |
+| L-7 | Live Agents runner and PTC comparison | G-2 (harness runner) | Live tests, PTC and harness reports | SPRINT |
+| L-8 | Automated T2 orchestration, damage items, planting in the package | B-2 | CI Docker controls; live `t2-run` per adapter on a Docker host | SPRINT (live attempts: decision D8) |
+| L-9 | T3 installation pack; Ruflo profile | G-2 | CI T3 tests; live `t3` and Ruflo `gate-probe` evidence | SPRINT (live attempts: decision D8) |
+| L-10 | Legacy conversion, archive tags, documentation repairs | — | Conversion and link tests | SPRINT |
+| L-11 | Mock-free tests, live CI job, release validation | — | CI green; no mock or fake in `src` or `tests` | SPRINT |
 
 ---
 
@@ -58,14 +78,14 @@ Deferred: live Agents runner and recovery, automated T2 orchestration, T3 instal
 |---|---|---|---|
 | C-1 (issue #5) | Qualify a configured local or Decisions judge against grounded, defective and injected controls; retain provider responses and usage | P0 | SPRINT (live qualification pending) |
 | C-2 (issue #6) | Require deterministic gates and provider-independent judge smoke contracts before subjective scores; do not infer confidence from probabilities | P0 | SPRINT |
-| C-3 (issue #7) | Close Gate 4: one live calibration call against the chosen judge | P0 | BLOCKED (on C-1) |
+| C-3 (issue #7) | Close Gate 4: calibrate the qualified judge against independent human grades | P0 | SPRINT (L-3 tooling; human grades: decision D5) |
 
 ## Epic D — Campaign 1
 
 | ID | Story | Priority | Status |
 |---|---|---|---|
-| D-1 (issue #8) | T1 on GPT-6 Luna and Sol via Codex, judged, with real cost_usd + latency populated | P0 | BLOCKED (on C-3) |
-| D-2 (issue #9) | Campaign 1 report: ranked comparison, both rankings side by side (raw + value-aware), fuel-gauge accounting | P0 | BLOCKED (on D-1) |
+| D-1 (issue #8) | T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` (`inspect-v1` raw-model baseline; Agents harness for `gpt-6-luna` in L-7), judged by a qualified judge, with measured cost and latency | P0 | SPRINT (L-5; needs the L-2 qualification record) |
+| D-2 (issue #9) | Campaign 1 report: ordering with standard errors and intervals, raw and value orders side by side, ledger and provider reconciliation | P0 | SPRINT (L-5) |
 
 ## Epic E — Post-campaign improvements
 
@@ -73,7 +93,7 @@ Deferred: live Agents runner and recovery, automated T2 orchestration, T3 instal
 |---|---|---|---|
 | E-1 (issue #10) | pass@4 as headline — needs Sakura's budget sign-off (+33% judge spend) | P1 | TODO (Tier 2) |
 | E-2 (issue #11) | Input-scale stratification: T1 at two fixture sizes; watch for rank crossovers (if crossovers appear, single-ranked-list format is wrong) | P1 | TODO (Tier 2) |
-| E-3 (issue #12) | Automated candidate-side cost/latency logging (instruments harness runners that don't exist as code yet) | P1 | TODO (Tier 2) |
+| E-3 (issue #12) | Automated candidate-side cost/latency logging: `engine.py` records tokens, cost and attempt wall time; L-4 adds provider call duration, sample timing, cache and reasoning tokens | P1 | SPRINT (L-4) |
 
 ## Epic F — Deferred (human time or judgment)
 

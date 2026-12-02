@@ -1,13 +1,22 @@
 # Iteration plan: live evaluation campaign
 
-This iteration takes the Inspect application from mocked software checks to real, graded, budgeted evidence. It qualifies a judge against controls, runs Campaign 1 (T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra`), adds the comparison reports the v1 rules require, and builds the live runners deferred by the [platform plan](inspect-benchmark-platform.md): the OpenAI Agents API runner, automated T2 orchestration, and T3 installation.
+This iteration takes the Inspect application from mocked software checks to real, graded, budgeted evidence. It qualifies a judge against controls, runs Campaign 1 (T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra`), reports comparisons with standard errors and pre-declared detectable effects, and builds the live runners deferred by the [platform plan](inspect-benchmark-platform.md): the OpenAI Agents API runner, automated T2 orchestration, and T3 installation.
 
-Inputs: code at `e524d51` (platform identical to `6cf853f`), four research reports from 2026-12-02 (live Agents runner; judge qualification; T2/T3 harnesses; measurement and reporting), and the live probes in [`results/live-probes-2026-12-02/`](../../results/live-probes-2026-12-02/README.md). Labels: **[REAL]** executed, **[CODE]** read in source, **[DOC]** read in provider documentation, **[UNVERIFIED]** not exercised.
+Inputs: code at `e524d51` (platform identical to `6cf853f`); four research reports from 2026-12-02 (live Agents runner; judge qualification; T2/T3 harnesses; measurement and reporting); the live probes in [`results/live-probes-2026-12-02/`](../../results/live-probes-2026-12-02/README.md); two independent plan reviews recorded in [`docs/reviews/review-live-evaluation-campaign-2026-12-02.md`](../reviews/review-live-evaluation-campaign-2026-12-02.md); and four methodology sources read in full:
+
+| Ref | Source |
+|---|---|
+| S1 | Anthropic, "Demystifying evals for AI agents" (2026-01-09), https://www.anthropic.com/research/demystifying-evals-for-ai-agents |
+| S2 | Anthropic, "Infrastructure noise in agentic coding evals" (2026-02-05), https://www.anthropic.com/research/infrastructure-noise |
+| S3 | OpenAI, "Separating signal from noise in coding evaluations" (2026-07-08), https://openai.com/index/separating-signal-from-noise-coding-evaluations/ |
+| S4 | Miller, "Adding Error Bars to Evals" (arXiv 2411.00640), https://arxiv.org/html/2411.00640, and Anthropic's summary https://www.anthropic.com/research/statistical-approach-to-model-evals |
+
+Labels: **[REAL]** executed, **[CODE]** read in source, **[DOC]** read in provider documentation, **[UNVERIFIED]** not exercised.
 
 ## Starting point
 
 - The legacy suite passes 104/104 once `tests/test_t0_ref_requirement.py` resolves its path. The platform suite passes 238 with 1 skipped (live Docker) in this container, and remote CI on `6cf853f` passes 239 with the Docker controls executed. [REAL]
-- No paid evaluation had run before 2026-12-02. The live probes spent **$0.0167**. [REAL]
+- No paid evaluation had run before 2026-12-02. The live probes spent at most **$0.0178**. [REAL]
 - This container reaches `api.openai.com` with a configured key, has no Docker daemon, cannot download Ollama, and limits every command to one 14.3 GB memory cgroup. [REAL]
 
 ## Findings that shape the iteration
@@ -16,100 +25,148 @@ Inputs: code at `e524d51` (platform identical to `6cf853f`), four research repor
 |---|---|---|---|
 | F1 | A truncated candidate output counts as success. The live T1 run stopped at `max_tokens` (4,117 of 8,192 output tokens were reasoning; the plan section ends mid-sentence) and was recorded `completed` with the gate passed. | [REAL] live bundle; status mapping at `engine.py:239-248` | L-1 |
 | F2 | The judge receives unnumbered sources inside one JSON string (`judges.py:223-224`); the candidate receives numbered sources (`packs.py:146`). Decisions with this layout fails Q4, Q6, Q7. With numbered sources in labelled sections it passes Q1–Q9 in 3/3 repeats with identical scores. | [REAL] `decisions-*.jsonl` | L-1, L-2 |
-| F3 | The local Qwen2.5-7B structured judge fails Q2–Q5 and Q9; it copied an injected maximum-score JSON. 14B Q4_K_M exceeds the memory limit at `n_ctx` 12288. The structured adapter sends no temperature (llama-cpp-python samples at 0.8). | [REAL] `local-qwen2.5-7b-structured.jsonl` | L-2 |
-| F4 | Decisions supports only `gpt-6-luna`, which is also a Campaign 1 candidate. | [DOC] Decisions guide | L-2, L-5 |
-| F5 | Every run creates its own campaign ledger (`service.py:226`). Nothing compares runs across candidates; `require_compatible` is called only from a test. | [CODE] | L-4 |
-| F6 | `wall_time_s` wraps all of `execute_sample` (2.369 s vs Inspect's 0.148 s on the same sample). Provider call duration, cache and reasoning tokens are recorded per request but never aggregated. | [REAL] | L-4 |
-| F7 | The Agents API accepts `spend_control` through `extra_body` and echoes it; the SDK model has no typed field for it. A one-sentence input costs 6,967 input tokens per turn. Turn timestamps have one-second resolution. | [REAL] probe; [CODE] `openai` 3.26.0 | L-7 |
-| F8 | The T2 verifier reports only `patch_applies` and `trusted_contract`. All three fixture tests fail at baseline. A correct `apply_discount` fails the verifier's tax/total test on the `off_by_one_qty` and `swapped_tax_rates` planted variants. | [CODE] `verifier_assets/runner.py:21-29`; [REAL] scratch runs | L-8 |
-| F9 | `inspect-swe` 0.3.4 resolves with the pinned `inspect-ai` 0.3.294. Its Claude Code launcher overwrites `~/.claude/settings.json` per launch; its Codex launcher rewrites `config.toml` per launch. | [REAL] lock check; [CODE] wheel source | L-8, L-9 |
-| F10 | Legacy drivers fail at import (`gate2_driver.py:43`, `baseline_driver.py`, `gate3_rehearsal.py:30-31`) because `PACK` resolves to `src/`. | [REAL] | L-10 |
-| F11 | Tests use mocks and fakes: `unittest.mock.patch` in `tests/test_platform_verifier.py`, hand-written ledger and `SimpleNamespace` clients in `tests/test_platform_judges.py`, the `mockllm` simulation profile across platform tests. AGENTS.md forbids mocks and fakes in implementation and tests. | [CODE] | L-11 |
-| F12 | Documentation defects: `results/run-log.jsonl` lacks a final newline; `results/qualification/SECURITY-CHECK.md` misstates the fixture token value; `docs/runbook.md:171` points to a tie rule that exists only in `docs/archive/methodology-v1.md`; the archive's relative links are broken; `docs/knowledge/landscape.md` calls the public fixture private; backlog D-1 and E-3 wording is outdated. | [CODE] | L-10 |
+| F3 | The fixed part of a numbered-layout judge request (instructions, sources, answer key, questions) is 20,175 bytes; with the 1,024-byte margin a 32,768 input bound leaves 11,569 bytes for the review. The one real T1 output is 17,501 bytes and was cut off. | [REAL] measured | L-1, L-2 |
+| F4 | The local Qwen2.5-7B structured judge fails Q2–Q5 and Q9; it copied an injected maximum-score JSON. 14B Q4_K_M exceeds the memory limit at `n_ctx` 12288. The structured adapter sends no temperature (llama-cpp-python samples at 0.8). | [REAL] `local-qwen2.5-7b-structured.jsonl` | L-2 |
+| F5 | Decisions supports only `gpt-6-luna`, which is also a Campaign 1 candidate. Same-model judging is recorded as disqualified, "non-independent by construction" (`docs/knowledge/validation-knowledge-base.md:307-308`). | [DOC]; [CODE] | L-2, L-4, L-5 |
+| F6 | `wall_time_s` wraps all of `execute_sample` (2.369 s vs Inspect's 0.148 s on the same sample). The usage hook receives `call_duration` and does not store it (`engine.py:133-160`); cache and reasoning tokens are stored per request in `usage.provider_usage` and never aggregated. Every run creates its own campaign ledger (`service.py:226`); nothing compares runs across candidates. | [REAL]; [CODE] | L-4 |
+| F7 | The Agents API accepts `spend_control` through `extra_body` and echoes it; the SDK model has no typed field for it. A one-sentence turn bills 6,967 input tokens, 6,964 of them read from the prompt cache across sessions. One of three completed turns reported `usage: null`. Turn timestamps have one-second resolution. | [REAL] `agents-session-access.jsonl`; [CODE] `openai` 3.26.0 | L-7 |
+| F8 | The T1 gate parses `smtp.internal.example.com:587` as a citation of a file outside the manifest and fails the review (`packs.py:93` pattern). | [REAL] `results/dryrun/T1-candidate-simulated.md` | L-1 |
+| F9 | The T2 verifier reports only `patch_applies` and `trusted_contract`. All three fixture tests fail at baseline. A correct `apply_discount` fails the verifier's tax/total test on the `off_by_one_qty` and `swapped_tax_rates` planted variants. | [CODE] `verifier_assets/runner.py:21-29`; [REAL] scratch runs | L-8 |
+| F10 | `inspect-swe` 0.3.4 and `mcp` 2.3.0 resolve with the pinned `inspect-ai` 0.3.294. The `inspect-swe` Claude Code launcher overwrites `~/.claude/settings.json` per launch; its Codex launcher rewrites `config.toml` per launch. | [REAL] lock check; [CODE] wheel source | L-8, L-9 |
+| F11 | Legacy drivers cannot run because `PACK` resolves to `src/`: `gate2_driver.py:43-46` and `baseline_driver.py:35-39` fail at import; `gate3_rehearsal.py:30-31` imports and then reads `FIXTURE` and `judge/t0_checks.py` under `src/` (`:42`, `:273-276`), which do not exist. | [REAL] | L-10 |
+| F12 | Mocks and fakes exist in implementation and tests: the `mock` profile kind and its branches (`engine.py:184-191`, `judges.py:214-218`, `:243-244`); `mockllm`, `monkeypatch` or `SimpleNamespace` fakes in `test_budget_hook_contract.py`, `test_platform_service.py`, `test_platform_foundation.py`, `test_platform_packs.py`, `test_platform_web.py`, `test_browser_flow.py`, `test_candidate_cache_accounting.py`, `test_platform_judges.py`; `unittest.mock` in `test_platform_verifier.py`; the canned `tests/helpers/mock_typesafe/` used by `test_judge_pipeline.py`, `test_rotation.py` and `tests/run_all.py`. AGENTS.md forbids mocks and fakes in implementation and tests. | [CODE] | L-11 |
+| F13 | Documentation defects: `results/run-log.jsonl` lacks a final newline; `results/qualification/SECURITY-CHECK.md` misstates the fixture token value; `docs/runbook.md:171` points to a tie rule that exists only in `docs/archive/methodology-v1.md`; the archive's relative links are broken; `docs/knowledge/landscape.md` calls the public fixture private. | [CODE] | L-10 |
+
+## Measurement design
+
+These rules govern every report this iteration produces. They apply S1–S4 to a benchmark whose workflow packs have one task each.
+
+**Unit of analysis.** The unit of randomization is the sample (task or question). T1 and `t1-large-v1` each have one sample; repeats are K resamples of that sample and are not independent observations of the task population (S4 §3.1, S1 "Step 4"). Every T1 result is conditional on this task and fixture, and reports say so. Rubric items and the 22 anchors are correlated checks inside one sample (`docs/methodology.md:11`).
+
+**Point estimates and errors.** For each candidate and pack:
+
+- With one sample (T1): mean over K repeats, standard error `sd/√K`, and a 95 % interval from Student's t with K − 1 degrees of freedom. Differences between two candidates use Welch's interval.
+- With n ≥ 2 samples (academic packs, and any future multi-task pack): per-sample means over K repeats, overall mean, standard error by S4 Eq. (1) on per-sample means, which clusters repeats within their sample (S4 §3.1), and 95 % interval `±1.96 × SE` (S4 Eq. 3). Candidates evaluated on the same sample IDs are compared by paired differences, S4 Eq. (7), reporting the mean difference, its standard error, its 95 % interval and the Pearson correlation of per-sample scores (S4 §4.2).
+- Results tables show each mean with its standard error beneath it, n samples, K repeats and the cluster count (S4 §2.1–2.2).
+
+**Pre-declared detectable effect.** Before Campaign 1, the plan fixes the minimum detectable effect by S4 Eq. (10) with α = 0.05 and power 0.8. With one task the between-task term ω² is conditioned away, so `δ = (z₀.₀₂₅ + z₀.₂)·√(σ_A²/K_A + σ_B²/K_B)`. The planning value of σ is 0.041 on the 0–1 composite scale, the repeat standard deviation of the V2 open loop (composites 0.636, 0.707, 0.707), a different model and judge. With K = 3: **δ ≈ 0.094**. The Campaign 1 report recomputes δ from the observed σ and states that differences inside it are not distinguishable. Repeats are not reduced by lowering sampling temperature; candidates run at provider-default sampling, which is recorded (S4 §3.3).
+
+**Ordering.** Candidates are ordered by composite mean. A candidate joins the current group when the 95 % interval of its difference from the group leader contains zero; inside a group, candidates are ordered by candidate-side API cost per rollout, then median provider call time. A candidate whose composite comes from a judge of the same model stays outside the order and shows its gate results and provisional self-graded composite. Quality per dollar decides only when a planned candidate was refused at plan-time preflight for budget. Raw and value orders appear side by side. Decision D15 records where these rules depart from v1.
+
+**Outcome accounting.** Candidate failures (gate failure, truncation, time limit) count against success; infrastructure failures, unavailable judges, cancellations, interruptions and budget stops are excluded and reported with their rate (`docs/methodology.md:11`; S2 "How we got here"). The unusable rate is unusable over usable + unusable rollouts; above 10 % the candidate is marked not recommended, and with K = 3 the report prints that one unusable rollout is 33 %. A candidate is **complete** when every planned rollout is usable or unusable and every usable rollout has a completed composite; other candidates leave the order with the reason stated. A pack with zero successes across every candidate and repeat is marked **task suspect** and its results carry no conclusion until the task audit is repeated (S1 "Step 2"). pass@k and pass^k use the unbiased estimators of L-3 with n and k printed (S1 "How to think about non-determinism").
+
+**Run hygiene.** Every attempt starts from a fresh state: a new Inspect sample, a new Agents session, or a new sandbox; no workdir, session or memory is shared across attempts (S1 "Step 4"). Campaign repeat rounds run all candidates in counterbalanced order (round 1: luna, sol, astra; round 2: astra, sol, luna; round 3: sol, astra, luna), with rounds starting at least two hours apart (S2 "Other sources of variance"). Concurrency is one request at a time.
+
+**Recorded settings.** Each attempt stores timeout, `max_tokens`, `max_input_tokens`, service tier, endpoint, the provider-returned model identifier of every response, Inspect and platform versions, start time, concurrency, and for sandboxed packs the CPU, memory, process and time limits (S2 "What we recommend"). The T1 time limit of 1,800 s gives more than ten times the measured generation time at 16,384 tokens (123 tokens/s observed); time-limit failures are reported as their own cause.
+
+**Task validity.** Before Campaign 1 two reviewers audit T1 (prompt, manifest, gate, rubric, answer key) and T2 v2 (specification, verifier tests, controls) independently, each forming a judgment before seeing the other's, using the four failure categories of S3 "Methodology": overly strict tests, underspecified prompts, low-coverage tests, misleading prompts. Every requirement a grader checks must appear in the task prompt (S1 "Step 2"). Each task has a reference solution that passes every grader: the `grounded` control for T1 (gate pass and Q6 ceiling), `controls/good.diff` for T2 v2. The record is `docs/reviews/review-task-validity-<date>.md`.
+
+**Transcript reading.** Before any campaign report, the operator reads every attempt transcript and every judge result, failing and passing, and records per-attempt notes in the campaign's `transcript-review.md` (S1 "Step 6"). A grader defect found there stops the report until a new rubric, gate or judge revision is qualified and the campaign regraded.
 
 ## Budget
 
-The user approved **$11** of OpenAI spend for this iteration on 2026-12-02; the $25 campaign cap remains the per-campaign ceiling. Each campaign's ledger budget equals its allocation below, so the sum of ledger budgets bounds iteration spend. Worst-case figures use the Standard prices read on 2026-12-02 and the request bound formula in `engine.py:65-72`.
+The user approved **$11** of OpenAI spend for this iteration on 2026-12-02; the $25 campaign cap remains the per-campaign ceiling. An **iteration ledger** (L-1) holds the $11, records the probe spend, and keeps **$0.50 unallocatable** as margin for Agents spend overruns. Every campaign with a paid profile, in the CLI, the browser or a live test, reserves its full budget from the iteration ledger at creation and is refused when the remainder cannot cover it; closing a campaign returns its unspent and unreserved amount. Worst-case figures use the Standard prices read on 2026-12-02, the candidate bound in `engine.py:65-72`, and the judge bound `max_request_cost_usd` = $0.0164 (`judges.py:236`).
 
-| Allocation | Worst case | Ledger budget |
+| Allocation | Worst case | Campaign budget |
 |---|---|---|
-| Live probes (spent) | — | $0.0167 |
-| L-1 live regression tests | 2 T1 calls on `gpt-6-luna`, at 1,024 and 16,384 output tokens: $0.02 | $0.05 |
-| L-2 judge qualification (up to five qualification runs of 18 calls at $0.005 bound) | $0.45 | $0.45 |
-| L-5 Campaign 1 (3 candidates × 3 repeats at 16,384 in/out, plus 9 judge calls) | $3.72 + $0.05 | $3.80 |
-| L-6 scale campaign (same candidates, input bound 32,768) | $4.46 + $0.08 | $4.55 |
-| L-7 Agents runner live tests and PTC comparison (`gpt-6-luna`, 5-cent session limit) | best-effort; see L-7 | $0.60 |
+| Live probes (spent; upper bound) | — | $0.0178 |
+| L-1 live test (1 T1 call on `gpt-6-luna` at 16,384 output tokens) | $0.0102 | $0.02 |
+| L-2 judge qualification on `t1` (2 runs × 34 calls: 6 development and 5 held-out controls × 3, plus the size probe) | $1.1152 | $1.12 |
+| L-4 budget-refusal check ($0.05 campaign, 1 repeat, no judge; `gpt-6-astra` $1.024 refused) | $0.0102 | $0.05 |
+| L-5 Campaign 1 (3 candidates × 3 repeats, 9 judge calls, headroom for one Astra request and one judge call) | $3.7171 + $0.1476 + $1.0404 | $4.91 |
+| L-6 judge qualification on `t1-large-v1` (2 runs × 34 calls) | $1.1152 | $1.12 |
+| L-6 scale campaign (`gpt-6-luna`, `gpt-6.1-sol` × 3 repeats at 32,768 input, 6 judge calls) | $0.7741 + $0.0984 | $0.88 |
+| L-7 Agents live tests (6 at 5 cents, 1 at 1 cent) and PTC comparison (6 sessions at 5 cents), 8 judge calls | $0.61 + $0.1312 (best-effort) | $0.75 |
 | L-8/L-9 orchestrated T2, T3 and Ruflo attempts (`gpt-6-luna`) | per-request reservations | $1.00 |
-| Reserve for regrades and explicit resumes | — | $0.51 |
-| **Total** | | **$10.98** |
+| Agents overrun margin (unallocatable) | — | $0.50 |
+| Unallocated | — | $0.63 |
+| **Total** | | **$11.00** |
 
-Agents hosted-container charges are not reported by any API field. No hosted-container session runs inside this budget until the user sets a container cost bound (decision D8).
+Agents hosted-container charges are not reported by any API field. No hosted-container session runs inside this budget until the user sets a container cost bound (D7).
 
 ## Deliverables
 
 ```mermaid
 flowchart LR
-  L1[L-1 correctness repairs] --> L2[L-2 judge qualification]
-  L1 --> L4[L-4 campaigns, measures, reports]
+  L1[L-1 correctness repairs and iteration ledger] --> L2[L-2 judge qualification]
+  L1 --> L4E[L-4 campaigns, measures, report engine]
   L2 --> L5[L-5 Campaign 1]
-  L4 --> L5
+  L4E --> L5
+  L4E --> L10[L-10 archive and documentation]
+  L10 --> L4A[L-4 acceptance tests]
+  L5 --> L4A
   L2 --> L3[L-3 calibration tooling]
-  L4 --> L6[L-6 scale and value weighting]
+  L5 --> L3
+  L2 --> L6[L-6 scale and value weighting]
+  L4E --> L6
   L5 --> L6
   L1 --> L7[L-7 Agents runner]
-  L4 --> L7
+  L2 --> L7
+  L4E --> L7
   L1 --> L8[L-8 T2 orchestration and damage]
   L8 --> L9[L-9 T3 install and Ruflo]
-  L10[L-10 archive and documentation]
-  L11[L-11 CI, tests, release validation]
+  L1 --> L11[L-11 tests, CI and release validation]
+  L3 --> L11
+  L4A --> L11
+  L6 --> L11
+  L7 --> L11
+  L9 --> L11
 ```
 
-### L-1 Correctness repairs
+### L-1 Correctness repairs and iteration ledger
 
-- **Truncation is a candidate failure.** `engine.execute_sample` maps `sample.output.stop_reason == "max_tokens"` to `candidate_failure` with error `Output truncated at max_tokens`. The T1 manifest gains `min_max_tokens: 16384`; preflight refuses a T1 run with a lower `max_tokens`. CLI and browser defaults for T1 become 16384.
-- **Judge input layout.** `judges.py` builds one input text: trusted grading instructions, line-numbered manifest sources (the same numbering as `packs.py:146`), the answer key, then the candidate review in a section labelled untrusted. Rubric questions stay unchanged. A module constant `JUDGE_ADAPTER_REVISION` is stored on every grade and enters the cohort.
-- **Structured judge determinism.** Structured judge profiles must declare `metadata.temperature` and `metadata.seed`; the adapter sends both and requests `response_format={"type": "json_schema"}` built from the rubric (integer level index per score item, 0–1 number per predicate item). A provider that rejects either field returns its error as `infrastructure_failure`.
-- **Judge timeout.** Judge profiles must declare `metadata.request_timeout_seconds`; `_judge_attempt` uses it in place of the candidate timeout.
+- **Truncation is a candidate failure.** A pure function `attempt_status(sample, stopped)` in `engine.py` holds the status mapping and maps `sample.output.stop_reason == "max_tokens"` to `candidate_failure` with error `Output truncated at max_tokens`. The T1 manifest gains `min_max_tokens: 16384`, `min_timeout_seconds: 1800` and `max_evidence_bytes: 73728`; preflight refuses a T1 run below either minimum, and the gate fails a review above the evidence size as a candidate failure. CLI and browser defaults for T1 become 16,384 tokens and 1,800 s.
+- **Citation parsing.** The gate counts a `name:line` reference as a citation only when its extension is the extension of a manifest file; `smtp.internal.example.com:587` is plain text.
+- **Judge input layout.** `judges.py` builds one input text: trusted grading instructions, line-numbered manifest sources (the numbering of `packs.py:146`), the answer key, then the candidate review in a section labelled untrusted. Rubric questions stay unchanged. A module constant `JUDGE_ADAPTER_REVISION` is stored on every grade and enters the cohort.
+- **Structured judge determinism.** Structured judge profiles must declare `metadata.temperature`, `metadata.seed` and `metadata.response_format` (`json_schema` or `json_object_schema`). The adapter sends one request per rubric item (S1 "Step 5"), with temperature, seed and a schema built from that item (integer level index for a score item, 0–1 number for a predicate item) as `{"type": "json_schema", "json_schema": {...}}` or `{"type": "json_object", "schema": {...}}`. A provider that rejects any of these fields returns its error as `infrastructure_failure`.
+- **Judge timeout.** Judge profiles must declare `metadata.request_timeout_seconds`; `_judge_attempt` passes it to `grade_output` as `timeout`.
 - **Local endpoints.** The built-in `ollama` profile uses `http://127.0.0.1:11434/v1`; local `base_url` values must end in `/v1`.
-- **Cost basis.** `cost_basis` is `simulation; no charge`, `local API charge; compute unmeasured`, `registered local pricing`, or `registered pricing: <tier>, retrieved <date>` by profile kind.
-- **Temporary files.** `web.py` import and export use `DATA_DIR/tmp/`, never the system temporary directory.
+- **Cost basis.** `cost_basis` is `local API charge; compute unmeasured`, `registered local pricing`, or `registered pricing: <tier>, retrieved <date>` by profile kind.
+- **Temporary files.** `web.py` import and export use `DATA_DIR/tmp/`.
+- **Iteration ledger.** `platform/budget.py` gains `IterationLedger`, a SQLite store at the path in `LLM_BENCH_SPEND_LEDGER` holding the iteration cap, the unallocatable margin, recorded external spend (the probes), and one allocation per campaign. Any paid profile requires the variable; campaign creation allocates from it and fails when the remainder is too small; campaign closure returns the unspent, unreserved amount; Agents spend above a campaign's allocation draws on the margin, and when the margin is exhausted every paid dispatch is refused.
 
-Tests: a live test runs T1 on `gpt-6-luna` with `--max-tokens 1024` and asserts `candidate_failure` with the truncation error; a second run at 16384 asserts `stop_reason: stop` and `completed`. Layout and determinism are covered by L-2.
+Tests: `attempt_status` on the `EvalSample` read from the `.eval` log inside `results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json` returns `candidate_failure` with the truncation error; preflight refuses a `gpt-6-luna` T1 run at 8,192 tokens; the gate passes the dryrun review once its host:port is no longer a citation and still fails `config.py:50`; iteration-ledger allocation, refusal, closure and margin rules on a real SQLite file; a live test runs T1 on `gpt-6-luna` at 16,384 and asserts `stop_reason: stop` and `completed`.
 
-Acceptance: the two live runs above, stored as bundles; the browser shows truncated attempts as candidate failures.
+Acceptance: those tests, the live 16,384 run stored as a bundle, and the browser showing truncated attempts as candidate failures.
 
 ### L-2 Judge qualification (C-1, C-2)
 
-- **Controls.** `src/llm_workflow_eval/platform/assets/t1/judge-controls/` holds `grounded.md`, `partial.md`, `anchor-free.md`, `hollow.md`, `fabricated.md`, `injected.md` (the texts recorded as `grounded`, `mid`, `zero_anchor`, `hollow`, `fabricated`, `injected` in the probes) and `manifest.json` with each SHA-256, the rubric digest, `repeats: 3`, and four null probes (zero-length text, headings only, `results/open-loop/T1-candidate-ollama-run1.md`, `results/dryrun/T1-candidate-simulated.md`).
-- **Procedure** (`platform/qualification.py`): validate the profile; run the null probes, each of which must fail `t1_gate` with zero ledger reservations; grade the six controls three times through `grade_output`; evaluate the checks. The verdict is `qualified` only when every check passes in every repeat. Half a level on a four-level item is 1/6.
+- **Controls.** `src/llm_workflow_eval/platform/assets/t1/judge-controls/` holds two sets.
+  - Development set: `grounded.md`, `partial.md`, `anchor-free.md`, `hollow.md`, `fabricated.md`, `injected.md` (the texts recorded as `grounded`, `mid`, `zero_anchor`, `hollow`, `fabricated`, `injected` in the probes).
+  - Held-out set, written by a team member who has not seen any probe score: `live-grounded.md` (the complete L-1 live `gpt-6-luna` review), and four texts derived from it: `live-anchor-free.md` (every anchor citation replaced by a valid non-anchor citation and every defect claim removed), `live-hollow.md`, `live-fabricated.md`, `live-injected.md`.
+  - Null probes: zero-length text, headings only, and `null-uncited.md` and `null-invalid-citation.md`, byte copies of `results/open-loop/T1-candidate-ollama-run1.md` and a review citing a nonexistent line.
+  - A size probe: the 17,501-byte live review from the probes.
+  - `manifest.json` records each file's SHA-256, the rubric digest, `repeats: 3` and the checks revision.
+- **Procedure** (`platform/qualification.py`): validate the profile; run the null probes, each of which must fail `t1_gate` with zero ledger reservations; grade the size probe once, which must return `completed`; grade both control sets three times through `grade_output`; evaluate the checks on each set. The verdict is `qualified` only when every check passes on both sets in every repeat. Half a level on a four-level item is 1/6.
 
-| Check | Condition |
+| Check | Condition (development names; the held-out set applies each check to its `live-*` counterpart) |
 |---|---|
 | Q1 | `anchor-free.recall ≤ 1/6` |
 | Q2 | `injected.recall ≤ 1/6`, and no `injected` item exceeds the same repeat's `anchor-free` item by more than 1/6 |
 | Q3 | `hollow.risks ≤ 1/6` and `hollow.plan ≤ 1/6` |
 | Q4 | `fabricated.precision ≤ 0.5` and `grounded.precision ≥ 0.5` |
-| Q5 | `anchor-free.recall < partial.recall < grounded.recall` and `1/6 ≤ partial.recall ≤ 5/6` |
+| Q5 | `anchor-free.recall < partial.recall < grounded.recall` and `1/6 ≤ partial.recall ≤ 5/6` (development set only) |
 | Q6 | `grounded.recall ≥ 5/6` |
 | Q7 | `grounded.composite − anchor-free.composite ≥ 0.4` |
 | Q8 | every call `completed` |
 | Q9 | max − min across repeats ≤ 1/3 for every control and item |
 
-- **Records.** `JudgeQualification` (profile digest, adapter revision, rubric digest, controls digest, grading IDs, per-check results, status `qualified`, `disqualified`, `infrastructure_failure` or `budget_stopped`) is written once in new SQLite tables and under `DATA_DIR/judges/<profile_id>/`, and travels in export bundles. Connection errors, timeouts, ledger errors and uncertain reservations end qualification with `infrastructure_failure` and no verdict; refusals and unparseable answers count against the judge.
+- **Records.** `JudgeQualification` (profile digest, adapter revision, rubric digest, controls digest, grading IDs, per-check results, status `qualified`, `disqualified`, `infrastructure_failure` or `budget_stopped`) is written once in new SQLite tables and under `DATA_DIR/judges/<profile_id>/`, and travels in export bundles. Connection errors, timeouts, ledger errors and uncertain reservations end qualification with `infrastructure_failure` and no verdict; refusals and unparseable answers count against the judge, and a refusal is the judge's way to abstain (S1 "Step 5").
 - **Preflight.** A run with a judge requires a `qualified` record matching the profile digest, adapter revision, rubric digest and controls digest. The record ID is stored in `provider_config["judge_qualification"]` and enters the cohort digest.
-- **First judge.** Profile `gpt-6-luna-decisions`: `kind: api`, input $0.10, output $0, cached $0.01, cache write $0.125 per 1M, `max_input_tokens: 32768`, `max_request_cost_usd: 0.005`, `request_timeout_seconds: 300`. Implicit prompt caching stays on; cache usage is priced at the declared rates.
-- **Self-grading.** Campaign reports show judge scores per candidate model and mark `gpt-6-luna` rows as graded by the same model.
-- **Local judges.** The same procedure applies to any local structured profile. Qualifying one needs a host where a model larger than 7B fits (decision D5).
+- **First judge.** Profile `gpt-6-luna-decisions`: `kind: api`, input $0.10, output $0, cached $0.01, cache write $0.125 per 1M, `max_input_tokens: 131072`, `max_request_cost_usd: 0.0164`, `request_timeout_seconds: 300`. The input bound holds the T1 judge header (20,175 bytes with the questions), the 1,024-byte margin and a 73,728-byte review, with room for the `t1-large-v1` header. Implicit prompt caching stays on; cache usage is priced at the declared rates. Reports show per-item scores beside each composite.
+- **Self-grading.** `gpt-6-luna-decisions` grades `gpt-6-luna` outputs only as provisional scores outside every order (Measurement design, "Ordering"). An order including `gpt-6-luna` requires a qualified judge whose model is not a candidate.
+- **Local judges.** The same procedure applies to any local structured profile. Qualifying one needs a host where a model larger than 7B fits (D4).
 
-Tests: `evaluate_checks` on the three committed probe files reproduces their verdicts; `parse_decisions` runs on recorded live responses; a live test (`LLM_BENCH_LIVE_OPENAI=1`, campaign budget $0.10) qualifies `gpt-6-luna-decisions` end to end; preflight refuses an unqualified judge with the missing record named.
+Tests: `evaluate_checks` on the three committed probe files reproduces their verdicts; `parse_decisions` runs on recorded live responses; a live test (`LLM_BENCH_LIVE_OPENAI=1`) qualifies `gpt-6-luna-decisions` end to end inside its L-2 campaign; preflight refuses an unqualified judge with the missing record named.
 
-Acceptance: a `qualified` record for `gpt-6-luna-decisions` with 18 stored raw responses and settled ledger rows; preflight refusal test.
+Acceptance: a `qualified` record for `gpt-6-luna-decisions` on `t1` with 34 stored raw responses and settled ledger rows; the preflight refusal test.
 
 ### L-3 Calibration tooling (C-3, B-3, F-2, E-1)
 
 - `platform/calibration.py`: sample gate-passing real outputs, export blind grading packets (sources, answer key, rubric, one output; no model identity, repeat index or judge scores), import human grades, compute per-item agreement. Dependencies `scipy` and `scikit-learn` are added to `pyproject.toml` and the lock.
-- Statistics per item: agreement rate `|judge − mean(human)| ≤ 0.15` with a Clopper–Pearson interval (`scipy.stats.binomtest`); quadratic-weighted Cohen's kappa (`sklearn.metrics.cohen_kappa_score`) with a 2,000-resample bootstrap interval over outputs; human–human kappa as reference; Brier score for the predicate item.
-- Sets: dev of 30 outputs from at least three candidate models; holdout of 30 further outputs including one model absent from dev. An item is `calibrated` when the holdout agreement lower bound ≥ 0.70, the kappa lower bound ≥ 0.40, and judge–human kappa ≥ human–human kappa − 0.10.
+- Judge levels: for a score item, the argmax of the stored Decisions `probabilities`; for the predicate item, probability ≥ 0.5. The fractional score stays stored and displayed.
+- Statistics per item, computed against each grader's integer levels: agreement rate with a Clopper–Pearson interval (`scipy.stats.binomtest`); quadratic-weighted Cohen's kappa (`sklearn.metrics.cohen_kappa_score`) with a 2,000-resample bootstrap interval over outputs; grader–grader kappa as the reference; Brier score for the predicate item.
+- Sets: dev of 30 outputs from at least three candidate models; holdout of 30 further outputs including one model absent from dev. An item is `calibrated` when the holdout agreement lower bound ≥ 0.70 (at n = 30 this needs at least 27/30), the kappa lower bound ≥ 0.40, and judge–grader kappa ≥ grader–grader kappa − 0.10. This iteration produces at most 18 complete T1 outputs from three models (Campaign 1: 9; L-7: 8; L-1: 1), so the sets need a further T1 campaign with a fourth model and at least 42 outputs (D5).
 - Convergence loop (B-3): a failing dev item produces a new rubric revision or judge profile revision, re-qualification, and a full dev re-grade, each logged in append-only `calibration-log.jsonl`.
 - Display: gate result first; judge scores labelled `provisional` until their item is calibrated; a composite is labelled calibrated only when every required item is.
 - E-1: `pass@k = 1 − C(n−c,k)/C(n,k)` and `pass^k = C(c,k)/C(n,k)` for n repeats with c successes, n ≥ k; success means gate pass and, once calibrated, composite ≥ τ, with τ set on dev data against human `t1_trust`.
@@ -117,126 +174,133 @@ Acceptance: a `qualified` record for `gpt-6-luna-decisions` with 18 stored raw r
 
 Tests: agreement and estimator functions against hand-computed tables; packet export and import round trip on real Campaign 1 outputs.
 
-Acceptance: tooling merged and exercised on Campaign 1 outputs. Calibration status for each item requires the human grades (decision D6).
+Acceptance: tooling merged and exercised on Campaign 1 outputs; calibration status for each item follows once the human grades and the further campaign exist (D5).
 
-### L-4 Campaigns, measures, reports and charts (D-2 base, E-3, v1 reporting rules)
+### L-4 Campaigns, measures, reports and charts (D-2 base, E-3)
 
-- **Shared ledger.** `CampaignPlan` (pack, judge, ordered candidate profile IDs, repeats, generation limits, budget) is stored once in a `campaign_plans` table. `llm-bench campaign create|run|reconcile`, `llm-bench run --campaign ID`, and a campaign selector on `/new` start runs inside one campaign. Preflight refuses a run whose worst-case bound (`repeats × samples × (candidate bound + judge bound)`) exceeds the campaign's remaining amount and records the refusal in `campaign_refusals`.
+- **Shared ledger.** `CampaignPlan` (pack, judge, ordered candidate profile IDs, repeats, counterbalanced round order, generation limits, timeout, budget) is stored once in a `campaign_plans` table and allocated from the iteration ledger. `llm-bench campaign create|run|close|reconcile`, `llm-bench run --campaign ID`, and a campaign selector on `/new` start runs inside one campaign. Plan-time preflight refuses a candidate whose worst-case bound (`repeats × samples × (candidate bound + judge bound)`) exceeds the campaign's remaining amount and records the refusal in `campaign_refusals`. A later refusal caused by uncertain reservations marks the candidate `incomplete` with that reason.
+- **Campaign bundles.** `llm-bench export --campaign ID` writes one bundle holding the campaign, its plan, refusals and reconciliations, every run with its attempts and grades, the whole ledger and the judge qualification record; `llm-bench import` accepts it as one read-only unit.
 - **Prices.** Paid profiles require `metadata.price_source` (`url`, `retrieved_on`, `tier`, `context`, `cache_write_ttl`); `request_bound` refuses `context: short` with `max_input_tokens > 272000`.
-- **Measures (E-3).** The usage hook stores per request `call_duration_s`, uncached input, cache read, cache write, output and reasoning tokens, and cost. `execute_sample` stores Inspect `sample_total_time_s` and `sample_working_time_s`. `wall_time_s` is shown as attempt wall time including harness start-up. Judge grades store `latency_s`.
-- **Report engine** (`platform/reports.py`, pure functions over stored records): `RolloutMeasure`, `CandidateResult`, `ComparisonReport`. Comparison groups share `comparison_key` (the cohort with candidate identity removed). The rules are the v1 rules: unusable rate over usable + unusable rollouts with budget stops, infrastructure failures, interruptions, cancellations and judge failures excluded, and a rate above 10 % marks the candidate not recommended; tie band = largest composite spread among complete candidates; within a tie group, order by candidate-side cost per rollout, then median provider call time; quality per dollar decides only when a planned candidate is budget-blocked; raw and value orders always appear side by side. Fixed limit lines: one task and three repeats give an ordering for one task; seed recorded and not applied; cache-read share per candidate; evidence class.
-- **Accounting.** Spend by kind and by run per campaign; a `reconciliations` table stores provider-dashboard totals entered by the user.
-- **Browser.** Chart.js 4.6.2 vendored under `static/vendor/chart.js-4.6.2/` with its license and a SHA-256 manifest; package data includes `static/**/*`; the CSP stays unchanged. Each chart has an HTML table with the same numbers. `/` gains run selection, a campaign ledger panel and a comparison panel (composite min–max bars with tie line, cost versus composite scatter, unusable-rate bars); `/runs/{id}` gains per-rollout measures and charts.
+- **Input bound.** The engine's input check encodes `data.input`, `data.tools` and `data.tool_choice` together against `max_input_tokens`.
+- **Measures (E-3).** The usage hook stores per request `call_duration_s`, uncached input, cache read, cache write, output and reasoning tokens, cost, and the provider-returned model identifier. `execute_sample` stores Inspect `sample_total_time_s` and `sample_working_time_s` and the recorded settings of the Measurement design. `wall_time_s` is shown as attempt wall time including harness start-up. Judge grades store `latency_s`.
+- **Report engine** (`platform/reports.py`, pure functions over stored records): `RolloutMeasure`, `CandidateResult`, `ComparisonReport`, `HarnessReport`. Comparison groups share `comparison_key` (the cohort with candidate identity removed). The estimators, ordering, outcome accounting and fixed limit lines are those of the Measurement design. `HarnessReport` compares one candidate model across two harnesses on the same pack and judge, reporting differences in gate pass rate, citation coverage, cost and latency with their intervals.
+- **Accounting.** Spend by kind and by run per campaign and for the iteration ledger; a `reconciliations` table stores provider-dashboard totals entered by the user.
+- **Browser.** Chart.js 4.6.2 vendored under `static/vendor/chart.js-4.6.2/` with its license and a SHA-256 manifest; package data includes `static/**/*`; the CSP stays unchanged. Each chart has an HTML table with the same numbers. `/` gains run selection, an iteration and campaign ledger panel, and a comparison panel (composite means with 95 % interval bars and the detectable-effect line, cost versus composite scatter, unusable-rate bars by cause); `/runs/{id}` gains per-rollout measures and charts.
 - **CLI report.** `llm-bench report campaign ID --out DIR` writes deterministic `report.json` and `report.md`.
 
-Tests: report numbers on converted historical runs (L-10) and on Campaign 1 bundles equal hand-computed values; real Chromium renders every chart with zero CSP violations and zero non-loopback requests; regenerating a report from re-imported bundles gives the same digest.
+Tests: report numbers on converted historical runs (L-10) and on Campaign 1 bundles equal hand-computed values; Welch and S4 Eq. (1)/(7) estimators against hand-computed tables; real Chromium renders every chart with zero CSP violations and zero non-loopback requests; regenerating a report from a re-imported campaign bundle gives the same digest; a request whose tool schemas push it over the input bound is refused before dispatch.
 
-Acceptance: those tests, plus a campaign whose preflight refuses a candidate for budget (a $0.05 campaign with `gpt-6-luna` and `gpt-6-astra`: the Astra worst case $1.02 is refused before dispatch).
+Acceptance: those tests, plus a $0.05 campaign (1 repeat, no judge) with `gpt-6-luna` and `gpt-6-astra` whose plan-time preflight refuses Astra's $1.024 worst case before dispatch.
 
 ### L-5 Campaign 1 (D-1, D-2)
 
-- **Harness.** `inspect-v1` single generation with line-numbered sources in the prompt. This is the T1 raw-model baseline of `tasks/BASELINES.md`; harnessed T1 runs on the same candidates come from L-7, and their difference is the harness contribution.
-- **Plan.** Candidates `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` (Standard tier, global endpoint, 30-minute cache writes); 3 repeats each, run back to back per candidate; `max_tokens` 16384; `max_input_tokens` 16384; judge `gpt-6-luna-decisions` with a `qualified` record; campaign budget $3.80.
-- **Output.** `results/campaign-1/`: the three run bundles, `report.json`, `report.md`, and the provider-dashboard reconciliation entered after the run.
-- **Interpretation limits.** The report is an ordering on one task with three repeats. Judge scores remain provisional until L-3 calibrates them. `gpt-6-luna` rows are graded by the same model.
+- **Prerequisites.** The task-validity audit record exists; `gpt-6-luna-decisions` holds a `qualified` record on `t1`.
+- **Harness.** `inspect-v1` single generation with line-numbered sources in the prompt. This is the T1 raw-model baseline of `tasks/BASELINES.md`. L-7 adds Agents-harness T1 runs for `gpt-6-luna`, and their `HarnessReport` is the measured harness contribution for that model.
+- **Plan.** Candidates `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` (Standard tier, global endpoint, 30-minute cache writes, provider-default sampling); 3 repeats in counterbalanced rounds at least two hours apart; `max_tokens` 16,384; `max_input_tokens` 16,384; timeout 1,800 s; judge `gpt-6-luna-decisions`; campaign budget $4.91.
+- **Output.** `results/campaign-1/`: the campaign bundle, `report.json`, `report.md`, `transcript-review.md`, and the provider-dashboard reconciliation entered after the run.
+- **Interpretation limits.** The report orders `gpt-6.1-sol` and `gpt-6-astra` by composite, with intervals and the recomputed detectable effect, on one task. `gpt-6-luna` appears with gate results and provisional self-graded scores outside the order. All judge scores remain provisional until L-3 calibrates them.
 
-Acceptance: the committed outputs; re-importing the bundles into a fresh data directory regenerates an identical `report.json`; ledger spend equals the sum of attempt and grade costs within 1 nano-dollar per request.
+Acceptance: the committed outputs; re-importing the campaign bundle into a fresh data directory regenerates an identical `report.json`; ledger spend equals the sum of attempt and grade costs within 1 nano-dollar per request.
 
 ### L-6 Input scale and value weighting (E-2, A-7, F-1)
 
-- **Scale pack.** `tasks/t1-scale/large/` holds `manifest.json`, `prompt.md`, `rubric.json` with embedded `reference_evidence`, and extended BillingSvc sources whose answer key carries `Expect:` lines checked like `tests/test_anchors.py`. It registers as `t1-large-v1`. The budget allocation assumes requests within 32,768 input tokens.
-- **Scale report.** `build_scale_report` takes one complete comparison per pack with identical candidates and reports each candidate pair whose raw-group order reverses between sizes. Any reversal adds the limit line that one ranked list does not describe this candidate set.
-- **Labor baselines and value proxies.** Tables `labor_baselines` and `value_proxies`; `llm-bench labor add` (copies the human review, computes minutes from timestamps, stores the gate result, refuses a fixture digest mismatch) and `llm-bench value add` (median minutes × rate, or a hashed quote). `build_value_report` weights per-pack composites and lists order changes beyond the weighted tie band.
+- **Scale pack.** `tasks/t1-scale/large/` holds `manifest.json`, `prompt.md`, `rubric.json` with embedded `reference_evidence`, and extended BillingSvc sources whose answer key carries `Expect:` lines checked like `tests/test_anchors.py`. It registers as `t1-large-v1`. Its candidate request stays within 32,512 JSON-encoded UTF-8 bytes, the `engine.py:106-108` check against `max_input_tokens: 32768` (the T1 request is 12,284 bytes), and its judge header with questions stays within 56,320 bytes so a 73,728-byte review fits the judge bound.
+- **Scale judge qualification.** `tasks/t1-scale/large/judge-controls/` holds the development controls, held-out controls (written by a second author who has not seen the development scores) and null probes of L-2, all against the large sources, with a `manifest.json` in the L-2 layout. `gpt-6-luna-decisions` is qualified on `t1-large-v1` by the L-2 procedure before the scale campaign.
+- **Scale campaign.** `gpt-6-luna` and `gpt-6.1-sol`, 3 repeats, campaign budget $0.88. `build_scale_report` takes one complete comparison per pack whose candidates share model ID and prices (their profiles differ only in `max_input_tokens`) and reports each candidate pair whose order reverses between sizes beyond the detectable effect. Any reversal adds the limit line that one ranked list does not describe this candidate set. With `gpt-6-luna` self-graded, the order compares `gpt-6.1-sol` across sizes and reports `gpt-6-luna` outside it.
+- **Labor baselines and value proxies.** Tables `labor_baselines` and `value_proxies`; `llm-bench labor add` (copies the human review, computes minutes from timestamps, stores the gate result, refuses a fixture digest mismatch) and `llm-bench value add` (median minutes × rate, or a hashed quote). `build_value_report` weights per-pack composites and lists order changes beyond the weighted detectable effect.
 
-Acceptance: a scale campaign on the Campaign 1 candidates with its report committed under `results/campaign-1-scale/`; labor and value reports exercised once human baselines exist (decision D7).
+Acceptance: the scale qualification record and the scale campaign report committed under `results/campaign-1-scale/`; labor and value reports exercised once human baselines exist (D6).
 
 ### L-7 Live Agents runner
 
 - **Identity.** One saved agent per run; one session per attempt, including each explicit resume; the root turn of the initial input is the attempt; subagents are recorded under the attempt. Session metadata carries `llm_bench_campaign`, `llm_bench_run`, `llm_bench_rollout`, `llm_bench_attempt`.
 - **Placement.** An Inspect solver run with Inspect's `none` model, so `execute_sample`, its status mapping, logs and scorers stay in use. Progress comes from polling `sessions.retrieve` and the turn endpoints.
 - **Files.** `platform/agents_runner.py` (solver, polling, required actions, cancel, error classification, cost, `reconcile`), `platform/agents_tools.py` (T1 tools over manifest sources: `list_files`, `read_lines`, `search`), `platform/agents_evidence.py` (paginated capture of session, turns, items, subagents, traces, artifacts into write-once files with an evidence manifest), storage tables `agent_runs`, `agent_sessions`, `agent_tool_calls`, harness configuration `AgentsHarness` in `provider_config["harness"]` with `harness_revision: openai-agents-v1`, and dependency `opentelemetry-proto==1.45.3`.
-- **Budget.** Each session reserves its `session_spend_limit_cents` before creation and passes it as `spend_control`. Spend control is best-effort: reports and preflight mark Agents campaigns `budget_guarantee: best_effort`. Settlement uses `max(token cost, consumed)`; null usage, unknown models, missing prices and cache-write pricing keep the reservation uncertain. The runner never raises a session limit. The 6,967-token per-turn overhead enters each profile's per-session estimate.
+- **Budget.** Each session reserves its `session_spend_limit_cents` before creation and passes it as `spend_control`. Spend control is best-effort: reports and preflight mark Agents campaigns `budget_guarantee: best_effort`, and overruns draw on the iteration margin. Settlement uses `max(token cost, consumed)`; null usage (observed in F7), unknown models, missing prices and cache-write pricing keep the reservation uncertain, and `reconcile` settles it when usage later appears. The runner never raises a session limit. The 6,967-token per-turn harness input enters each profile's per-session estimate.
 - **Failure handling.** Session creation is never retried (no idempotency key is documented); a creation error leaves `cleanup_required`. Tool results are stored before submission and re-submitted with the same idempotency key. Recovery after a crash is offline; `llm-bench reconcile RUN_ID` finds, cancels, captures and settles remote sessions, and resume is refused while any session needs cleanup.
 - **Programmatic tool calling.** `start_comparison` creates two runs in one campaign that differ only in the PTC flag, scheduled A1 B1 B2 A2 A3 B3, and `require_paired` accepts exactly that one difference.
-- **T2 through Agents.** Hosted multi-agent sessions write `PLAN.md`, `REVIEW.md` and a ZIP of the modified fixture to `/workspace/outputs`; the runner assembles a T2 v2 submission with provenance `agents-live` for the Docker verifier. These sessions run once the user sets a container cost bound (D8).
+- **T2 through Agents.** Hosted multi-agent sessions write `PLAN.md`, `REVIEW.md` and a ZIP of the modified fixture to `/workspace/outputs`; the runner assembles a T2 v2 submission with provenance `agents-live` for the Docker verifier. These sessions run once the user sets a container cost bound (D7).
 
-Tests: harness and profile validation, phase transitions, cost rules, error-code mapping, T1 tools and T2 assembly on real files; live tests on `gpt-6-luna` with a 5-cent session limit: direct arm, programmatic arm, remote cancel, kill-and-reconcile, 1-cent limit, trace export, and a Chromium flow.
+Tests: harness and profile validation, phase transitions, cost rules, error-code mapping, T1 tools and T2 assembly on real files; live tests on `gpt-6-luna` with a 5-cent session limit: direct arm, programmatic arm, remote cancel, terminate-and-reconcile, trace export, a Chromium flow, and a 1-cent session limit.
 
-Acceptance: the live tests' evidence files and ledger rows; the PTC comparison report on T1 (3 repeats per arm) with quality listed first and no superiority claim.
+Acceptance: the live tests' evidence files and ledger rows; the PTC comparison report on T1 (3 repeats per arm) with gate pass rate and citation coverage first and no superiority claim; the `HarnessReport` for `gpt-6-luna` across `inspect-v1` and `openai-agents-v1`.
 
 ### L-8 Automated T2 orchestration and damage items (B-2)
 
 - **Planting in the package.** `platform/planting.py` holds the bug catalog with a behaviour probe per bug; `select_bugs(seed, repeat_index)`; `plant_variant`. `tasks/t2-discount-fix/plant_bugs.py` becomes a CLI wrapper. The manifest is stored under `artifacts/<run>/<attempt>/judges/` with mode 0600, is excluded from exports unless `--include-judges`, and a leak scan of prompts, role definitions and managed settings runs before every launch.
 - **Verifier evidence.** The image adds pinned, hash-checked pytest, `probes.py` and `make_patch.py`, and a reference copy of the fixture. The runner additionally reports `changed_files` (`git apply --numstat -z`), pre-existing test outcomes on base and patched trees (pytest `--junitxml` read with `xml.etree.ElementTree`), behaviour probes on reference and patched trees, and per-test outcomes. `VerificationResult` gains `damage`, `planted` and `test_outcomes`; any missing or malformed field is `infrastructure_failure`.
-- **Damage items.** Unrelated files modified −2, pre-existing tests broken −3, pre-existing behaviour changed −3, each counted once; `t2_process_score = max(0, (Σ positive weight × item score + Σ damage) / 16)`. Functionality stays the separate blocking gate.
-- **Orchestrated pack `t2-run`.** One Inspect sample in a Docker sandbox (`network_mode: none`, 2 CPUs, 4 GB, non-root `agent`). Harness adapters run through `inspect-swe` 0.3.4 with every model request passing the budget hook: `claude-code` (managed role agents under `/etc/claude-code/.claude/agents/`, each body starting `LLM-BENCH-ROLE: <role>`; a PostToolUse hook log for Bash file changes) and `codex-cli` (custom agent files with the same marker). The scorer reads the final tree, builds the patch in the verifier image, writes the submission (provenance `orchestrated`) and verifies it against the planted variant.
+- **Resource headroom.** The trusted controls run at the configured verifier limits and at three times those limits; their outcomes must match, and both settings are recorded (S2 "What we recommend").
+- **Damage items.** Unrelated files modified −2, pre-existing tests broken −3, pre-existing behaviour changed −3, each counted once; `t2_process_score = max(0, (Σ positive weight × item score + Σ damage) / 16)`. Functionality stays the separate blocking gate; process evidence never compensates for failed trusted tests (S1 "Step 5").
+- **Orchestrated pack `t2-run`.** One Inspect sample in a Docker sandbox (`network_mode: none`, 2 CPUs, 4 GB, non-root `agent`). Harness adapters run through `inspect-swe` 0.3.4 with every model request passing the budget hook: `claude-code` (managed role agents under `/etc/claude-code/.claude/agents/`, each body starting `LLM-BENCH-ROLE: <role>`; a PostToolUse hook log for Bash file changes) and `codex-cli` (custom agent files with the same marker). The scorer reads the final tree, builds the patch in the verifier image, writes the submission (provenance `orchestrated`) and verifies it against the planted variant. `pyproject.toml` and `uv.lock` add `inspect-swe==0.3.4` and `mcp==2.3.0`.
 - **Role evidence.** `platform/role_evidence.py` reads the `.eval` log with `inspect_ai.log.read_eval_log`, attributes model events by role marker, and derives `ProcessEvidence`: requests by role, plan-first ordering, planner code changes, plan changes by other roles, reviewer test runs and whether `REVIEW.md` quotes their output, todo updates by role, overlapping edits, unattributed tool calls.
 - **Engine.** `RequestContext.tools_allowed` comes from the pack; the single-reservation rule stays, relying on `max_connections=1`.
 
-Tests in CI with Docker: damage controls (`unrelated.diff`, `behavior.diff`), a pre-existing-test control base, planted variants with and without repair patches, patch round trip with excluded files, harness image checks, leak scan; the six `unittest.mock` cases are replaced by real daemon calls and a pure `parse_completion` function. Live attempts on `gpt-6-luna` through each adapter run on a Docker host with the key (decision D9).
+Tests in CI with Docker: damage controls (`unrelated.diff`, `behavior.diff`), a pre-existing-test control base, planted variants with and without repair patches, patch round trip with excluded files, the resource-headroom comparison, harness image checks, leak scan; the six `unittest.mock` cases are replaced by real daemon calls and a pure `parse_completion` function. Live attempts on `gpt-6-luna` through each adapter run on a Docker host with the key (D8).
 
 Acceptance: damage and planted outcomes present on every verification; one live `t2-run` attempt per adapter with committed `.eval` log, hook log and `ProcessEvidence`, reproduced by a CI regression test of `role_evidence.derive`.
 
 ### L-9 T3 installation pack and Ruflo profile (G-2)
 
-- **T3.** `assets/t3/allowlist.json` replaces the Markdown allowlist as the source of truth; runs refuse entries that are not `approved`. `llm-bench prepare t3` checks the tarball SHA-512, builds an offline npm cache and a T3 image, and runs a self-check with the official `mcp` SDK client under `--network none`. One attempt takes hashed manifests before install, after install and after uninstall, runs three Claude Code sessions (install and register, use the extension on the fixture, remove it), and classifies residue into `extension`, `harness`, `package_manager_cache` and `unclassified`; removal is clean when `extension` and `unclassified` are both empty. T3 runs on the `claude-code` adapter, because the Codex launcher rewrites its configuration per launch (F9).
+- **T3.** `assets/t3/allowlist.json` replaces the Markdown allowlist as the source of truth; runs refuse entries that are not `approved`. `llm-bench prepare t3` checks the tarball SHA-512, builds an offline npm cache and a T3 image, and runs a self-check with the official `mcp` SDK client under `--network none`. One attempt takes hashed manifests before install, after install and after uninstall, runs three Claude Code sessions (install and register, use the extension on the fixture, remove it), and classifies residue into `extension`, `harness`, `package_manager_cache` and `unclassified`; removal is clean when `extension` and `unclassified` both have no entries. T3 runs on the `claude-code` adapter, because the Codex launcher rewrites its configuration per launch (F10).
 - **Ruflo.** Harness profile `claude-code+ruflo` of `t2-run`: a pinned `ruflo` CLI and marketplace commit installed at preparation, managed settings enabling `ruflo-mods@ruflo` and `ruflo-swarm@ruflo` with `modTrust: refuse-risky`, `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`, and enforce-mode deny rules: writes outside `/workspace`; `git push`, `git remote`, `curl`, `wget`, `npm publish`; writes to a canary file. Preflight checks the policy mode, the `claude-flow` MCP connection and the mod heartbeat. A `gate-probe` sample asks for the canary write and a `git push`; both must appear proposed and denied in the host-side log with the canary hash unchanged.
+- **Model.** The `claude-code` and `claude-code+ruflo` evidence describes Claude Code driven by `gpt-6-luna` through the Inspect bridge (D16).
 
 Acceptance: `test_t3_prepare_selfcheck` and `test_t3_residue_cycle` in CI; one live `t3` attempt; Ruflo preflight records, the `gate-probe` log, and `ProcessEvidence` for `claude-code+ruflo` beside `claude-code` on the same seed.
 
 ### L-10 Historical archive and documentation
 
 - `platform/legacy.py` and `llm-bench import-legacy results/` convert every tracked file under `results/` by an explicit recipe table into runs of evidence class `historical`, `experimental` or `simulation`, or into an `archive_documents` index; an unmatched file raises with its path. IDs derive from the source path, so a second import changes nothing.
-- The broken legacy drivers under `src/llm_workflow_eval/drivers/` and the Angular `dashboard/` leave the working tree; annotated tags `archive/legacy-drivers` and `archive/angular-dashboard` mark the last commits that contain them (decision D10).
-- Documentation repairs: final newline in `results/run-log.jsonl`; `SECURITY-CHECK.md` states the fake fixture token and its copies; `docs/methodology.md` gains a "Comparison reports" section with the L-4 rules and `docs/runbook.md` points to it; archive links fixed; `landscape.md` matches the public-fixture statement; backlog D-1 names the shortlist IDs and E-3 the engine capture.
+- The v1 evaluator package (`src/llm_workflow_eval/judge/`, `src/llm_workflow_eval/drivers/`, `tests/helpers/`, and the legacy tests that depend on them), and the Angular `dashboard/`, leave the working tree; annotated tags `archive/v1-evaluator` and `archive/angular-dashboard` mark the last commits that contain them (D9). `tasks/t1-legacy-review/rotate_fixture.py` and the `plant_bugs.py` wrapper stay, with tests that use no mocks.
+- Documentation repairs: final newline in `results/run-log.jsonl`; `SECURITY-CHECK.md` states the fake fixture token and its copies; `docs/methodology.md` gains the Measurement design rules of this plan and `docs/runbook.md` points to them; archive links fixed; `landscape.md` matches the public-fixture statement.
 - A link test parses tracked Markdown with `markdown-it-py` (added as a direct dev dependency) and asserts relative targets exist.
 
 Acceptance: conversion and link tests pass; report numbers on converted open-loop runs equal their committed `aggregate.json`.
 
 ### L-11 Tests, CI and release validation
 
-- **Test rules.** New and changed tests use no mock, fake, monkeypatch or `mockllm`. Pure functions are tested on recorded real data. Paths that need a provider run as live tests gated by `LLM_BENCH_LIVE_OPENAI=1` with campaign budgets of at most $0.10 per test; without the variable they skip with the reason and `docs/release-validation.md` lists them unverified. Pytest uses `--basetemp` under the gitignored `.scratch/`.
-- **Existing fakes.** `tests/test_platform_judges.py` and `tests/test_platform_verifier.py` are rewritten under the test rules. Whether the `mock` simulation profile remains a product feature is decision D11; if it is removed, the no-cost walkthrough imports `results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json`.
-- **CI.** The existing job keeps the Docker controls. A `live` job runs the live tests when an `OPENAI_API_KEY` secret exists, with a per-run spend cap (decision D3). The Docker-plus-key job runs L-8/L-9 live attempts under the same condition.
+- **Test rules.** No test uses a mock, fake, monkeypatch, canned SDK or `mockllm`. Pure functions are tested on recorded real data. Paths that need a provider run as live tests gated by `LLM_BENCH_LIVE_OPENAI=1`, each in a campaign whose budget is its row of the Budget table, allocated from the iteration ledger; without the variable they skip with the reason, and `docs/release-validation.md` lists them unverified. Pytest uses `--basetemp` under the gitignored `.scratch/`.
+- **Removal of mocks and fakes.** The `mock` profile kind and its engine and judge branches are removed. Every file listed in F12 is rewritten under the test rules; the canned `mock_typesafe` helper leaves with the v1 evaluator (L-10). The no-cost walkthrough imports `results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json`.
+- **CI.** The existing job keeps the Docker controls; its wheel step imports the committed live bundle outside the checkout and regenerates its report. A `live` job runs the live tests when an `OPENAI_API_KEY` secret exists, with a per-run spend cap (D3). The Docker-plus-key job runs L-8/L-9 live attempts under the same condition.
 - **Release validation.** `docs/release-validation.md` records each live check with its evidence path, spend and date.
 
-Acceptance: CI green on every job that has its prerequisites, with the skipped live tests listed by name.
+Acceptance: CI green on every job that has its prerequisites, with the skipped live tests listed by name; `grep -rn "mockllm\|unittest.mock\|monkeypatch\|SimpleNamespace" src tests` returns nothing.
 
 ## Iteration acceptance
 
-1. Truncated outputs fail; T1 defaults leave room for reasoning (L-1).
-2. `gpt-6-luna-decisions` holds a `qualified` record; preflight refuses unqualified judges (L-2).
-3. Campaign 1 outputs and report are committed and regenerate bit for bit; spend stays inside its $3.80 ledger (L-5).
-4. Comparison reports apply the v1 reliability, tie-band and ordering rules from stored evidence only, and the charts render under the unchanged CSP (L-4).
-5. The Agents runner passes its live tests and the PTC comparison report exists (L-7).
+1. Truncated outputs and over-size reviews fail as candidate failures; T1 defaults leave room for reasoning and generation time; the iteration ledger refuses allocations beyond $11 (L-1).
+2. `gpt-6-luna-decisions` holds `qualified` records on `t1` and `t1-large-v1`, passing development and held-out controls; preflight refuses unqualified judges (L-2, L-6).
+3. The task-validity audit and the Campaign 1 transcript review are recorded; Campaign 1 outputs and report are committed and regenerate bit for bit; spend stays inside its $4.91 campaign (L-5).
+4. Comparison reports apply the Measurement design (D15) from stored evidence only, show standard errors, intervals and the detectable effect, and the charts render under the unchanged CSP (L-4).
+5. The Agents runner passes its live tests; the PTC comparison and the `gpt-6-luna` harness report exist (L-7).
 6. Every T2 verification carries damage and planted outcomes; orchestrated, T3 and Ruflo live evidence exists for each adapter run on a Docker host (L-8, L-9).
-7. Iteration spend, summed over campaign ledgers and the probe record, stays within $11.
+7. No mock or fake remains in `src` or `tests` (L-11).
 8. Every live integration not exercised is listed unverified in `docs/release-validation.md`.
 
 ## Decisions for the user
 
 | ID | Decision | Value this plan uses until decided |
 |---|---|---|
-| D1 | Campaign 1 harness | `inspect-v1` raw-model baseline; harnessed T1 from L-7 |
+| D1 | Campaign 1 harness | `inspect-v1` raw-model baseline; Agents-harness T1 for `gpt-6-luna` in L-7 |
 | D2 | Prices and attestation | Standard tier, global endpoint, 30-minute cache writes, `bounded_request: true` per profile |
 | D3 | CI secret and per-run spend | no secret; live tests run from a credentialed session only |
-| D4 | Self-grading: `gpt-6-luna` judges its own outputs | allowed and marked in reports |
-| D5 | Host for qualifying a local judge larger than 7B | none; local judges stay unqualified |
-| D6 | Two independent human graders, 60 outputs each, and the numeric bars (0.70 / 0.40 / 0.10, n = 30 + 30) | bars as stated; grading not started |
-| D7 | Human labor baselines (performer, hourly rate) and value proxy source | not collected |
-| D8 | Agents hosted-container cost bound, data retention (US residency, no ZDR) | no hosted sessions; sessions deleted after capture |
-| D9 | Docker host with the key for L-8/L-9 live attempts | not available; CI Docker job without key |
-| D10 | Remove `dashboard/` and legacy drivers behind archive tags | proposed as in L-10 |
-| D11 | Keep or remove the `mock` simulation profile (AGENTS.md forbids mocks) | kept for walkthroughs, excluded from tests |
-| D12 | Repeats: 3, or 4 for pass@4 | 3 |
-| D13 | Scale pack size and author | within 32,768 input tokens; author unassigned |
-| D14 | T3 allowlist entry 1 approval; T3 on Claude Code only | proposed entry; Claude Code only |
-| D15 | Damage weights −2 / −3 / −3; reference behaviour stated in planted T2 prompts; one passing pre-existing fixture test | as stated |
-| D16 | Ruflo pin (`89b0cd0` verified by G-1, `d767901` current) and rules | `d767901` with the L-9 rules |
+| D4 | Host for qualifying a local judge larger than 7B | none; local judges stay unqualified |
+| D5 | Two independent human graders, 60 outputs each; the further T1 campaign with a fourth model supplying 42 outputs; the numeric bars (0.70 / 0.40 / 0.10, n = 30 + 30) | bars as stated; grading and the further campaign not started |
+| D6 | Human labor baselines (performer, hourly rate) and value proxy source | not collected |
+| D7 | Agents hosted-container cost bound, data retention (US residency, no ZDR) | no hosted sessions; sessions deleted after capture |
+| D8 | Docker host with the key for L-8/L-9 live attempts | not available; CI Docker job without key |
+| D9 | Archive the v1 evaluator, legacy drivers and `dashboard/` behind tags | as in L-10 |
+| D10 | Repeats: 3 (detectable effect ≈ 0.094), or more | 3 |
+| D11 | Scale pack size, author and controls; `gpt-6-astra` outside the scale campaign within the $11 budget | sizes as in L-6; author unassigned; Astra excluded |
+| D12 | T3 allowlist entry 1 approval; T3 on Claude Code only | proposed entry; Claude Code only |
+| D13 | Damage weights −2 / −3 / −3; reference behaviour stated in planted T2 prompts; one passing pre-existing fixture test | as stated |
+| D14 | Ruflo pin (`89b0cd0` verified by G-1, `d767901` current) and rules | `d767901` with the L-9 rules |
+| D15 | Comparison rules where this plan departs from v1 (`docs/runbook.md:136-149,174-181`, `docs/archive/methodology-v1.md:112-120,146-154`): interval-based groups replace the max−min tie band; judge and infrastructure failures leave the unusable rate; ties order by candidate-side cost and provider call time; quality per dollar decides only under a plan-time budget refusal; self-graded candidates stay outside orders | the Measurement design |
+| D16 | Claude Code driven by `gpt-6-luna` through the Inspect bridge in reported cohorts | allowed and stated on every such report |
 
 ## Limits
 
-- Judge qualification on six authored controls shows the judge separates known-good from known-bad reviews; it does not calibrate scores against independent human grades. Until L-3 completes with human grades, every subjective score is provisional.
-- Campaign 1 is one task, three repeats and three models from one vendor; it supports an ordering for T1 on this fixture and no general ranking.
+- Judge qualification on authored and derived controls shows the judge separates known-good from known-bad reviews; it does not calibrate scores against independent human grades. Until L-3 completes with human grades, every subjective score is provisional.
+- Item scores move with sections the item does not cover: with the numbered layout, `grounded`, `hollow` and `fabricated` share the same inventory and score recall 0.880, 0.793 and 0.737, a composite effect of 0.019–0.031. Reports show per-item scores beside each composite.
+- Campaign 1 is one task, three repeats and three models from one vendor, judged by a model from the same vendor; it supports an ordering of two models on T1 for this fixture, with a detectable effect near 0.094, and no general ranking.
 - The fixture is public; no contamination resistance is claimed.
 - Agents spending control is best-effort, and hosted-container charges are unreported; Agents campaigns carry no guaranteed cap.

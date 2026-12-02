@@ -9,6 +9,7 @@ filed by kind.
 | `../README.md` | Active application installation, CLI and browser operations |
 | `release-validation.md` | Verified software checks and remaining live integration limits |
 | `custom-packs.md` | Register a local workflow manifest |
+| `plans/` | Iteration plans; `live-evaluation-campaign.md` is the active one |
 | `runbook.md` | Historical v1 operations |
 | `archive/` | Preserved historical methodology |
 | `backlog.md` | Product backlog — every planned iteration as an epic/story, with status |

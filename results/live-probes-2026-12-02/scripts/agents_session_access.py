@@ -24,6 +24,16 @@ while True:
     if time.monotonic() > deadline:
         raise TimeoutError("root turn did not finish within 120 s")
     time.sleep(1)
+# usage 是 best-effort，可能在 turn 结束后才出现；最多再等 60 s，每次读取都记录
+usage_reads = []
+usage_deadline = time.monotonic() + 60
+while True:
+    turns = [turn.model_dump(mode="json") for turn in client.beta.agents.sessions.turns.list(session.id)]
+    usage_reads.append([turn.get("usage") for turn in turns])
+    if all(turn.get("usage") is not None for turn in turns) or time.monotonic() > usage_deadline:
+        break
+    time.sleep(5)
+print(json.dumps({"usage_reads": usage_reads}))
 items = [item.model_dump(mode="json") for item in client.beta.agents.sessions.items.list(session.id)]
 print(json.dumps({"session_status": current.get("status"), "spend_control": current.get("spend_control"),
                   "turns": [{key: turn.get(key) for key in ("status", "error", "usage", "started_at", "completed_at")} for turn in turns],
