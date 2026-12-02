@@ -15,6 +15,8 @@ uv run llm-bench --data-dir .bench-data serve
 
 Open `http://127.0.0.1:8765`. The Inspect viewer also starts on loopback port 8766; use `serve --viewer-port 0` to disable it or choose another port. The application binds to loopback, serves assets locally and protects mutation requests. It is intended for one user and one active job. Its three screens are saved runs (`/`), configuration and preflight (`/new`), and progress/evidence (`/runs/{id}`).
 
+See [browser preview](docs/browser-preview.md) for the walkthrough, stopping/restarting the app, and opening it in shared Chrome on a Cloud computer.
+
 For a no-cost application smoke run:
 
 ```bash
