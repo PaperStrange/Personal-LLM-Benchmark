@@ -137,13 +137,21 @@ class BenchmarkService:
         return self.profiles[profile_id]
 
     def _config(self, config: RunConfig | dict[str, Any]) -> RunConfig:
-        from .packs import get_pack, load_rubric
+        from .packs import get_pack, load_rubric, pack_manifest
         if isinstance(config, RunConfig):
             data = config.model_dump(mode="json")
         else:
             data = dict(config)
             if "repeats" not in data:
                 data["repeats"] = 3 if data.get("pack_id") in {"t1", "T1", "t1-legacy-review"} else 1
+            # 请求未给出生成上限时，采用 pack 声明的下限作为默认值；pack 未声明时使用 RunConfig 默认值
+            requested = get_pack(data["pack_id"], data_dir=self.data_dir)
+            manifest = pack_manifest(requested.id, self.data_dir) if requested.kind == "t1" else {}
+            for key, field in (("max_tokens", "min_max_tokens"), ("timeout_seconds", "min_timeout_seconds")):
+                if data.get(key) is None and field in manifest:
+                    data[key] = manifest[field]
+                elif data.get(key) is None:
+                    data.pop(key, None)
         base = RunConfig.model_validate(data)
         pack = get_pack(base.pack_id, data_dir=self.data_dir)
         provider = self._profile(base.provider_id)

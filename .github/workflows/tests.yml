@@ -50,7 +50,7 @@ jobs:
           packs = service.list_packs()
           assert packs, "installed task assets must be available"
           assert create_app(service=service)
-          run = service.start(RunConfig(pack_id="t1", provider_id="mock", repeats=1), background=False)
+          run = service.start(RunConfig(pack_id="t1", provider_id="mock", repeats=1, max_tokens=16384, timeout_seconds=1800), background=False)
           saved = service.get_run(run["id"])
           assert saved["status"] == "completed", saved
           assert saved["config"]["evidence_class"] == "simulation"

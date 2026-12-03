@@ -142,11 +142,19 @@ def verify_prepared(pack_id: str, data_dir: Path) -> dict[str, Any]:
 
 def preflight(config: Any, data_dir: Path | str) -> dict[str, Any]:
     """No model calls: validate installed assets and construct the selected task."""
-    from .packs import build_task, get_pack
+    from .packs import build_task, get_pack, pack_manifest
     try:
         pack = get_pack(config.pack_id, data_dir=data_dir)
         if pack.kind in ("t2", "archive"):
             return {"ok": False, "errors": ["This pack accepts imported evidence only"], "warnings": []}
+        if pack.kind == "t1":
+            # pack 声明的生成上限下限：低于下限的 run 会被截断或超时，结果不能作为候选失败计入
+            manifest = pack_manifest(pack.id, data_dir)
+            for field, value, unit in (("min_max_tokens", config.max_tokens, "output tokens"),
+                                       ("min_timeout_seconds", config.timeout_seconds, "seconds")):
+                minimum = manifest.get(field)
+                if minimum is not None and value < minimum:
+                    raise ValueError(f"{pack.id} requires at least {minimum} {unit} ({field}); the run sets {value:g}")
         task = build_task(config, data_dir=data_dir)
         return {"ok": True, "errors": [], "warnings": ["Smoke subsets and three T1 repeats do not establish reliability or superiority."], "sample_ids": [str(sample.id) for sample in task.dataset], "sample_count": len(task.dataset), "fixture_digest": pack.fixture_digest, "task_revision": pack.revision, "parameters": (task.metadata or {}).get("upstream_parameters", {})}
     except (ValueError, RuntimeError, OSError, ImportError) as exc:

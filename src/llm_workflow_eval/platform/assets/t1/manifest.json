@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "t1",
-  "revision": "2",
+  "revision": "3",
   "files": [
     "README.md",
     "billing.py",
@@ -35,7 +35,11 @@
     "reports.py:40",
     "tests/test_billing.py:18"
   ],
-  "max_evidence_bytes": 1000000,
+  "max_evidence_bytes": 73728,
+  "require_citations": true,
+  "citation_prefixes": ["fixture/legacy-billing/"],
+  "min_max_tokens": 16384,
+  "min_timeout_seconds": 1800,
   "sections": {
     "architecture map": "architect",
     "debt inventory": "\\bdebt\\b",

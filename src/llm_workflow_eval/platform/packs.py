@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .contracts import TaskPack
@@ -56,7 +56,7 @@ def load_rubric(pack_id: str = "t1", *, data_dir: Path | str | None = None) -> d
 def get_pack(pack_id: str, *, data_dir: Path | str | None = None) -> TaskPack:
     pack_id = canonical_pack_id(pack_id)
     if pack_id == "t1":
-        return TaskPack(id="t1", name="T1 global project review", revision="2", kind="t1", description="Deterministic citation/structure gates; optional independent judge.", prompt=ASSETS.joinpath("t1/prompt.md").read_text(encoding="utf-8"), fixture_files=t1_manifest()["files"], fixture_digest=fixture_digest(), sample_ids=["legacy-billing-review"], scorer_id="t1_gates", rubric_id="t1-review", rubric_revision="2", metadata={"default_repeats": 3, "metric": "deterministic_gate_pass", "citation_coverage_is_recall": False, "rubric_digest": hashlib.sha256(json.dumps(load_rubric("t1"), sort_keys=True).encode()).hexdigest()})
+        return TaskPack(id="t1", name="T1 global project review", revision=t1_manifest()["revision"], kind="t1", description="Deterministic citation/structure gates; optional independent judge.", prompt=ASSETS.joinpath("t1/prompt.md").read_text(encoding="utf-8"), fixture_files=t1_manifest()["files"], fixture_digest=fixture_digest(), sample_ids=["legacy-billing-review"], scorer_id="t1_gates", rubric_id="t1-review", rubric_revision="2", metadata={"default_repeats": 3, "metric": "deterministic_gate_pass", "citation_coverage_is_recall": False, "rubric_digest": hashlib.sha256(json.dumps(load_rubric("t1"), sort_keys=True).encode()).hexdigest()})
     if pack_id in ACADEMIC_REVISIONS:
         selected = smoke_ids(pack_id)
         return TaskPack(id=pack_id, name="MMLU-Pro" if pack_id == "mmlu_pro" else "GSM8K", revision=ACADEMIC_REVISIONS[pack_id], kind="academic", description="Frozen smoke subset using the pinned upstream factory and native scorer.", sample_ids=selected, scorer_id="choice" if pack_id == "mmlu_pro" else "match", metadata={"default_repeats": 1, "upstream": f"inspect_evals/{pack_id}", "inspect_evals_version": "0.30.0", "parameters": ACADEMIC_PARAMETERS[pack_id], "metric": "accuracy", "smoke_size": 28 if pack_id == "mmlu_pro" else 20})
@@ -97,22 +97,46 @@ def parse_citations(text: str) -> set[tuple[str, int, int]]:
     return {(match[1], int(match[2]), int(match[3] or match[2])) for match in CITATION_PATTERN.finditer(text)}
 
 
+def resolve_citations(text: str, sources: dict[str, str], prefixes: list[str] | tuple[str, ...] = ()) -> tuple[set[tuple[str, int, int]], list[str]]:
+    # 返回（解析到 manifest 路径的引用集合，无效引用说明列表）
+    # 只有扩展名属于 manifest 文件的 `name:line` 才算引用；`smtp.example.com:587` 之类是普通文本
+    extensions = {PurePosixPath(name).suffix for name in sources if PurePosixPath(name).suffix}
+    resolved: set[tuple[str, int, int]] = set()
+    invalid: list[str] = []
+    for name, start, end in sorted(parse_citations(text)):
+        cited = name.replace("\\", "/")
+        if PurePosixPath(cited).suffix not in extensions:
+            continue
+        # prompt 中给出的源码根目录（manifest 的 citation_prefixes）可以出现在 manifest 路径之前
+        for prefix in prefixes:
+            if cited.startswith(prefix) and cited[len(prefix):] in sources:
+                cited = cited[len(prefix):]
+                break
+        # 完整路径优先；否则路径后缀必须唯一对应一个 manifest 文件，例如 index.ts 对应 packages/x/src/index.ts
+        matches = [cited] if cited in sources else [path for path in sources if path.endswith("/" + cited)]
+        if not matches:
+            invalid.append(f"{name}:{start}: file is not in the manifest")
+        elif len(matches) > 1:
+            invalid.append(f"{name}:{start}: ambiguous path matches {len(matches)} manifest files")
+        elif start < 1 or end < start or end > len(sources[matches[0]].splitlines()):
+            invalid.append(f"{name}:{start}-{end}: invalid line bounds")
+        else:
+            resolved.add((matches[0], start, end))
+    return resolved, invalid
+
+
 def t1_gate(text: str, *, sources: dict[str, str] | None = None, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     manifest = manifest or t1_manifest()
     sources = fixture_sources() if sources is None else sources
-    citations = parse_citations(text)
-    bad = []
-    for name, start, end in sorted(citations):
-        if name not in sources:
-            bad.append(f"{name}:{start}: file is not in the manifest")
-        elif start < 1 or end < start or end > len(sources[name].splitlines()):
-            bad.append(f"{name}:{start}-{end}: invalid line bounds")
+    citations, bad = resolve_citations(text, sources, manifest.get("citation_prefixes", []))
     # Require the actual section headings, rather than keywords hidden in prose.
     headings = "\n".join(line for line in text.splitlines() if re.match(r"^\s{0,3}#{1,6}\s", line))
     missing = [name for name, pattern in manifest["sections"].items() if not re.search(pattern, headings, re.I)]
     anchors = {next(iter(parse_citations(anchor))) for anchor in manifest.get("anchors", []) if parse_citations(anchor)}
     hits = {anchor for anchor in anchors if any(name == anchor[0] and start <= anchor[1] <= end for name, start, end in citations)}
-    checks = {"nonempty": bool(text.strip()), "evidence_size": len(text.encode("utf-8")) <= manifest.get("max_evidence_bytes", 1_000_000), "sections": not missing, "citations_present": bool(citations), "citations_valid": not bad}
+    # require_citations=false 用于"没有发现"也是正确答案的任务（例如批准的 change review）；出现的引用仍逐一校验
+    present = bool(citations or bad) or not manifest.get("require_citations", True)
+    checks = {"nonempty": bool(text.strip()), "evidence_size": len(text.encode("utf-8")) <= manifest.get("max_evidence_bytes", 1_000_000), "sections": not missing, "citations_present": present, "citations_valid": not bad}
     return {"passed": all(checks.values()), "checks": checks, "invalid_citations": bad, "missing_sections": missing, "citation_coverage": {"hits": len(hits), "total": len(anchors), "fraction": len(hits) / len(anchors) if anchors else None}, "metric": "deterministic_gate_pass", "subjective_score": None}
 
 
@@ -196,7 +220,7 @@ def register_pack(manifest_path: Path | str, data_dir: Path | str) -> TaskPack:
     import tempfile
     manifest_path = Path(manifest_path).resolve()
     manifest = json.loads(manifest_path.read_text())
-    allowed = {"schema_version", "id", "name", "revision", "files", "prompt_file", "rubric_file", "sections", "anchors", "max_evidence_bytes", "scorer_id", "description"}
+    allowed = {"schema_version", "id", "name", "revision", "files", "prompt_file", "rubric_file", "sections", "anchors", "max_evidence_bytes", "scorer_id", "description", "require_citations", "min_max_tokens", "min_timeout_seconds", "citation_prefixes"}
     if set(manifest) - allowed or manifest.get("schema_version", 1) != 1:
         raise ValueError("Unknown manifest fields or schema version")
     name = manifest["id"]
@@ -229,6 +253,18 @@ def register_pack(manifest_path: Path | str, data_dir: Path | str) -> TaskPack:
     manifest.setdefault("max_evidence_bytes", 1_000_000)
     if not 1 <= manifest["max_evidence_bytes"] <= 2_000_000:
         raise ValueError("Invalid evidence size limit")
+    if not isinstance(manifest.setdefault("require_citations", True), bool):
+        raise ValueError("require_citations must be true or false")
+    prefixes = manifest.setdefault("citation_prefixes", [])
+    if not isinstance(prefixes, list) or not all(
+            isinstance(prefix, str) and prefix.endswith("/") and not prefix.startswith("/") and ".." not in PurePosixPath(prefix).parts
+            for prefix in prefixes):
+        raise ValueError("citation_prefixes must be relative directory prefixes ending in '/'")
+    # 生成上限的下限：推理模型需要足够的输出与时间，否则回答被截断或超时
+    for field, upper in (("min_max_tokens", 1_000_000), ("min_timeout_seconds", 86_400)):
+        value = manifest.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= upper):
+            raise ValueError(f"{field} must be an integer between 1 and {upper}")
     manifest["fixture_digest"] = fixture_digest(sources)
     manifest["prompt_digest"] = hashlib.sha256(paths[manifest["prompt_file"]].read_bytes()).hexdigest()
     manifest["rubric_digest"] = hashlib.sha256(json.dumps(rubric, sort_keys=True).encode()).hexdigest()

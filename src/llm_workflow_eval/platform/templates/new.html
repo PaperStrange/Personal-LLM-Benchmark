@@ -14,8 +14,8 @@
 <div class="section-heading subsection"><h2>Limits &amp; budget</h2><span class="step-label">02</span></div>
 <div class="form-grid">
 <label>Repeats<input name="repeats" type="number" min="1" max="100" value="3" required></label>
-<label>Maximum output tokens<input name="max_tokens" type="number" min="1" value="2048" required></label>
-<label>Request timeout <span class="optional">seconds</span><input name="timeout_seconds" type="number" min="1" value="120" required></label>
+<label>Maximum output tokens<input name="max_tokens" type="number" min="1" value="16384" required></label>
+<label>Request timeout <span class="optional">seconds</span><input name="timeout_seconds" type="number" min="1" value="1800" required></label>
 <label>Campaign budget <span class="optional">USD</span><input name="budget_usd" type="number" min="0" step="0.01" value="25" required></label>
 </div></section>
 <aside class="panel readiness"><p class="eyebrow">BEFORE YOU START</p><h2>Readiness check</h2><p>Checks registered components, prepared assets, provider settings, and budget requirements.</p><p class="hint">Candidate and judge calls share the campaign ledger. Local compute costs are not measured.</p><div id="preflight-result" class="readiness-result" aria-live="polite"><p>Check readiness after configuring your run.</p></div><div class="form-actions"><button type="button" class="button secondary" id="preflight">Check readiness</button><button type="submit" class="button primary" id="start-run" disabled>Start run</button></div><p id="form-message" role="status" aria-live="polite"></p></aside>

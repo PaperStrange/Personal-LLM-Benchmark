@@ -219,6 +219,18 @@ async def _evaluate(task: Any, sample_id: Any, profile: ProviderProfile, config:
             pass
 
 
+def attempt_status(sample: Any, *, stopped: bool) -> tuple[str, str | None]:
+    # 由一个 Inspect EvalSample 得到 attempt 的 (status, error)；外部停止原因（预算、取消）由调用方覆盖
+    if sample.limit and not stopped:
+        return "candidate_failure", f"Execution limit: {sample.limit.type}"
+    if sample.error:
+        return "infrastructure_failure", sample.error.message
+    # 回答在输出上限处停止即被截断：内容不完整，计为候选失败；没有 choice 的 output 表示请求未产生回答
+    if sample.output and sample.output.choices and sample.output.stop_reason == "max_tokens":
+        return "candidate_failure", "Output truncated at max_tokens"
+    return "completed", None
+
+
 def execute_sample(task: Any, sample_id: Any, *, profile: ProviderProfile, config: RunConfig,
                    ledger: Any, campaign_id: str, attempt_id: str, log_dir: Path,
                    cancelled: Callable[[], bool]) -> dict[str, Any]:
@@ -241,11 +253,7 @@ def execute_sample(task: Any, sample_id: Any, *, profile: ProviderProfile, confi
             sample = samples[0]
             result["output"] = sample.output.completion if sample.output else ""
             result["scores"] = {name: score.model_dump(mode="json") for name, score in (sample.scores or {}).items()}
-            result["error"] = sample.error.message if sample.error else None
-            result["status"] = "infrastructure_failure" if sample.error else "completed"
-            if sample.limit and not ctx.stopped:
-                result["status"] = "candidate_failure"
-                result["error"] = f"Execution limit: {sample.limit.type}"
+            result["status"], result["error"] = attempt_status(sample, stopped=bool(ctx.stopped))
         else:
             result["error"] = next((log.error.message for log in logs if log.error), "Inspect returned no completed sample")
         if ctx.stopped:
