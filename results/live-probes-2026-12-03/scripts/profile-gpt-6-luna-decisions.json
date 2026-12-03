@@ -1,0 +1,6 @@
+{"id": "gpt-6-luna-decisions", "model": "openai/gpt-6-luna", "kind": "api", "api_key_env": "OPENAI_API_KEY",
+ "input_price_per_million": 0.10, "output_price_per_million": 0.50, "max_input_tokens": 32768,
+ "metadata": {"adapter": "decisions", "bounded_request": true, "max_request_cost_usd": 0.005,
+              "cached_input_price_per_million": 0.01, "cache_write_price_per_million": 0.125, "request_timeout_seconds": 300,
+              "price_source": {"url": "https://developers.openai.com/api/docs/pricing", "retrieved_on": "2026-12-02",
+                               "tier": "standard", "context": "short", "cache_write_ttl": "30m"}}}

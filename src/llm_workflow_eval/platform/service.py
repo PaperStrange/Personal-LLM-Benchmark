@@ -11,7 +11,6 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from .budget import BudgetLedger, BudgetExceeded
 from .contracts import JudgeResult, ProviderProfile, RunConfig, digest
@@ -47,7 +46,7 @@ class BenchmarkService:
         self.profiles.setdefault("mock", ProviderProfile(id="mock", model="mockllm/model", kind="mock", offline=True,
             metadata={"description": "Simulation for application smoke tests; not benchmark evidence"}))
         self.profiles.setdefault("ollama", ProviderProfile(id="ollama", model="ollama/llama3.2", kind="local",
-            base_url="http://127.0.0.1:11434", offline=True))
+            base_url="http://127.0.0.1:11434/v1", offline=True))
         # A second browser/CLI process must never mark a live worker interrupted.
         try:
             lock = self._acquire()
@@ -166,6 +165,10 @@ class BenchmarkService:
                              "pack": pack.model_dump(mode="json"),
                              "rubric": load_rubric(pack.id, data_dir=self.data_dir) if pack.kind == "t1" else None,
                              "full_dataset": bool(base.metadata.get("full_dataset", False))})
+        if judge:
+            # judge adapter 的输入布局与请求格式属于 cohort：不同 adapter revision 的 grade 不可比较
+            from .judges import JUDGE_ADAPTER_REVISION
+            data["provider_config"]["judge_adapter_revision"] = JUDGE_ADAPTER_REVISION
         return RunConfig.model_validate(data)
 
     def preflight(self, config: RunConfig | dict[str, Any]) -> dict[str, Any]:
@@ -189,22 +192,20 @@ class BenchmarkService:
                 if profile.api_key_env and not os.environ.get(profile.api_key_env):
                     errors.append(f"Missing credential environment reference: {profile.api_key_env}")
                 if profile.id == config.judge_profile_id:
-                    from .judges import validate_judge_profile
+                    from .judges import validate_judge_profile, validate_judge_rubric
                     validate_judge_profile(profile)
+                    validate_judge_rubric(config.provider_config["rubric"])
                 else:
                     request_bound(profile, config)
                 if config.mode == "offline" and (profile.kind == "api" or not profile.offline):
                     errors.append(f"Profile {profile.id} is not available offline")
                 if profile.kind == "local":
-                    endpoint = urlparse(profile.base_url or "")
-                    if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}:
-                        errors.append("Local profiles require an explicit loopback HTTP endpoint")
-                    else:
-                        try:
-                            with socket.create_connection((endpoint.hostname, endpoint.port or (443 if endpoint.scheme == "https" else 80)), timeout=1):
-                                pass
-                        except OSError:
-                            errors.append(f"Local model endpoint is unreachable: {profile.id}")
+                    endpoint = profile.local_endpoint()
+                    try:
+                        with socket.create_connection((endpoint.hostname, endpoint.port or (443 if endpoint.scheme == "https" else 80)), timeout=1):
+                            pass
+                    except OSError:
+                        errors.append(f"Local model endpoint is unreachable: {profile.id}")
             result = preflight(config, self.data_dir)
             errors.extend(result.get("errors", []))
             warnings.extend(result.get("warnings", []))
@@ -328,13 +329,16 @@ class BenchmarkService:
         profile = ProviderProfile.model_validate(config.provider_config["judge"])
         try:
             grade = grade_output(profile, config.provider_config["rubric"], {"candidate": attempt.output, "sources": pack_sources(config.pack_id, self.data_dir)},
-                ledger=self.ledger, campaign_id=attempt.campaign_id, attempt_id=attempt.id, rollout_id=attempt.rollout_id, gate_result=gate, evidence_class=config.evidence_class, timeout=config.timeout_seconds)
+                ledger=self.ledger, campaign_id=attempt.campaign_id, attempt_id=attempt.id, rollout_id=attempt.rollout_id, gate_result=gate,
+                evidence_class=config.evidence_class, timeout=profile.metadata["request_timeout_seconds"])
             grade = grade.model_copy(update={"evidence_class": config.evidence_class, "deterministic_pass": True})
         except BudgetExceeded:
             raise
         except Exception as exc:
+            # judge 请求没有得到回答（连接、超时、provider 拒绝请求字段）不是 candidate 的失败；记录错误，花费已在 ledger 中
             grade = JudgeResult(judge_id=profile.id, rubric_id=config.rubric_id, rubric_revision=config.rubric_revision,
-                status="failed", deterministic_pass=True, error=f"{type(exc).__name__}: {exc}", evidence_class=config.evidence_class)
+                status="infrastructure_failure", deterministic_pass=True, error=f"{type(exc).__name__}: {exc}", evidence_class=config.evidence_class,
+                metadata={"adapter_revision": config.provider_config["judge_adapter_revision"]})
         self.store.add_grading(attempt.id, grade)
 
     def list_runs(self) -> list[dict[str, Any]]:

@@ -60,28 +60,47 @@ def test_effective_profile_change_blocks_regrading(tmp_path, monkeypatch):
     assert len(service.get_run(run["id"])["grades"]) == 1
 
 
-def test_failed_gate_never_dispatches_judge(tmp_path, monkeypatch):
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: result(value=0))
-    def forbidden(*args, **kwargs):
-        pytest.fail("failed deterministic gate dispatched judge")
-    monkeypatch.setattr("llm_workflow_eval.platform.judges.grade_output", forbidden)
-    service = BenchmarkService(tmp_path, profiles=[ProviderProfile(id="judge", kind="mock", model="mockllm/judge")])
-    run = service.start({"pack_id": "t1", "provider_id": "mock", "judge_profile_id": "judge", "repeats": 1}, background=False)
-    assert run["status"] == "completed"
-    assert run["summary"]["failures"] == 1
+LIVE_BUNDLE = Path(__file__).resolve().parents[1] / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json"
+# 已登记价格的本地 judge；端口 9 上没有服务，下面两个测试都在发出任何请求之前停止
+PRICED_JUDGE = ProviderProfile(id="priced-local-judge", model="openai/qwen2.5-7b-instruct-q4_k_m", kind="local",
+    base_url="http://127.0.0.1:9/v1", input_price_per_million=1.0, output_price_per_million=1.0, max_input_tokens=65536, offline=True,
+    metadata={"adapter": "structured", "temperature": 0, "seed": 0, "response_format": "json_object_schema",
+              "request_timeout_seconds": 900, "max_output_tokens": 64, "bounded_request": True})
 
 
-def test_judge_budget_stop_is_administrative(tmp_path, monkeypatch):
-    output = "# Architecture map\nbilling.py:1\n# Tech-debt inventory\nbilling.py:2\n# Risk register\nbilling.py:3\n# 30/60/90-day modernization plan\nbilling.py:4"
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: {**result(), "output": output})
-    def denied(*args, **kwargs):
-        raise BudgetExceeded("judge cap exhausted")
-    monkeypatch.setattr("llm_workflow_eval.platform.judges.grade_output", denied)
-    service = BenchmarkService(tmp_path, profiles=[ProviderProfile(id="judge", kind="mock", model="mockllm/judge")])
-    run = service.start({"pack_id": "t1", "provider_id": "mock", "judge_profile_id": "judge", "repeats": 3}, background=False)
-    assert run["status"] == "budget_stopped"
-    assert len(run["attempts"]) == 1
-    assert run["summary"]["candidate_failures"] == 0
+def judged_attempt(tmp_path, output: str, budget: float):
+    # 真实 service 与 store；candidate 输出是已提交 live run 的回答或一段未通过 gate 的文本
+    bundle = json.loads(LIVE_BUNDLE.read_text(encoding="utf-8"))
+    candidate = bundle["records"]["run"]["config"]["provider_config"]["candidate"]
+    service = BenchmarkService(tmp_path, profiles=[candidate, PRICED_JUDGE.model_dump(mode="json")])
+    config = service._config({"pack_id": "t1", "provider_id": candidate["id"], "judge_profile_id": PRICED_JUDGE.id, "repeats": 1, "budget_usd": budget})
+    run = service.store.create_run(config)
+    attempt = service.store.create_attempt(run["id"], "legacy-billing-review")
+    attempt = service.store.complete_attempt(attempt.id, "completed", output=output)
+    return service, config, run, attempt
+
+
+def reservation_count(service) -> int:
+    with service.store.connection() as conn:
+        return conn.execute("SELECT COUNT(*) FROM reservations").fetchone()[0]
+
+
+def test_failed_gate_never_dispatches_judge(tmp_path):
+    service, config, run, attempt = judged_attempt(tmp_path, "defective evidence without headings or citations", 1.0)
+    service._judge_attempt(attempt, config)
+    assert service.get_run(run["id"])["grades"] == []
+    assert reservation_count(service) == 0
+
+
+def test_judge_budget_stop_is_administrative(tmp_path):
+    bundle = json.loads(LIVE_BUNDLE.read_text(encoding="utf-8"))
+    review = bundle["records"]["attempts"][0]["output"]
+    service, config, run, attempt = judged_attempt(tmp_path, review, 0.001)
+    # 预算不足以覆盖 judge 请求上限：BudgetExceeded 向上传递给 run 循环，不记录为 judge 失败
+    with pytest.raises(BudgetExceeded):
+        service._judge_attempt(attempt, config)
+    assert service.get_run(run["id"])["grades"] == []
+    assert reservation_count(service) == 0
 
 
 def test_worker_lock_prevents_duplicate_dispatch_and_false_recovery(tmp_path):

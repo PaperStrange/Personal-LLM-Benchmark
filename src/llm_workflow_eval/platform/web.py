@@ -46,6 +46,12 @@ def create_app(service: Any = None, data_dir: str | Path | None = None, *,
 
     app = FastAPI(title="Local Benchmark", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.service = service
+
+    def temporary_root() -> Path:
+        # 导入、导出的临时文件放在 DATA_DIR/tmp/，不使用系统临时目录
+        root = Path(service.data_dir) / "tmp"
+        root.mkdir(parents=True, exist_ok=True)
+        return root
     csrf_token = secrets.token_urlsafe(32)
     hostnames = set(allowed_hosts or ["localhost", "127.0.0.1", "::1"])
     templates = Jinja2Templates(directory=str(ASSETS / "templates"))
@@ -197,7 +203,7 @@ def create_app(service: Any = None, data_dir: str | Path | None = None, *,
         body = await bounded_body(request, MAX_IMPORT_BYTES)
         if not body:
             raise HTTPException(400, "Select an exported JSON bundle")
-        with tempfile.TemporaryDirectory(prefix="llm-bench-import-") as directory:
+        with tempfile.TemporaryDirectory(prefix="llm-bench-import-", dir=temporary_root()) as directory:
             path = Path(directory) / "bundle.json"
             path.write_bytes(body)
             result = await run_in_threadpool(service.import_bundle, path)
@@ -206,7 +212,7 @@ def create_app(service: Any = None, data_dir: str | Path | None = None, *,
     @app.get("/api/runs/{run_id}/export")
     def export_run(run_id: str):
         get_run(run_id)
-        directory = tempfile.TemporaryDirectory(prefix="llm-bench-export-")
+        directory = tempfile.TemporaryDirectory(prefix="llm-bench-export-", dir=temporary_root())
         try:
             path = Path(directory.name) / "benchmark-bundle.json"
             result = service.export_bundle(run_id, path)

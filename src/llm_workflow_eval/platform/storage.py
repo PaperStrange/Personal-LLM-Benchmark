@@ -330,7 +330,7 @@ class Store:
         return {"run_id": run_id, "status": run["status"], "total": total, "rollouts": len(latest),
                 "attempts": len(attempts), "completed": completed, "successes": successes, "failures": failures,
                 "candidate_failures": failed, "infrastructure_failures": infra,
-                "judge_failures": sum(g.status in {"failed", "unavailable"} for g in subjective.values()),
+                "judge_failures": sum(g.status in {"failed", "unavailable", "infrastructure_failure"} for g in subjective.values()),
                 "budget_stopped": sum(a.status == "budget_stopped" for a in latest.values()),
                 "unscored": max(0, total - scored - failed), "scored": scored,
                 "coverage": (scored + failed) / total if total else 0,

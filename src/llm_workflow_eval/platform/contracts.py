@@ -94,6 +94,15 @@ class ProviderProfile(Contract):
             raise ValueError("api_key_env must name an environment variable")
         return name
 
+    def local_endpoint(self) -> Any:
+        # 本地 profile 只允许回环地址上的 OpenAI 兼容端点，路径以 /v1 结尾（例如 http://127.0.0.1:11434/v1）
+        from urllib.parse import urlparse
+        endpoint = urlparse(self.base_url or "")
+        if endpoint.scheme not in ("http", "https") or endpoint.hostname not in ("localhost", "127.0.0.1", "::1") \
+                or not endpoint.path.endswith("/v1"):
+            raise ValueError(f"Local profile {self.id} requires an explicit loopback HTTP endpoint ending in /v1")
+        return endpoint
+
 
 class RunConfig(Contract):
     pack_id: str = Field(min_length=1)
@@ -169,7 +178,8 @@ class JudgeResult(Contract):
     judge_id: str = "deterministic"
     rubric_id: str = "none"
     rubric_revision: str = "1"
-    status: Literal["completed", "unavailable", "failed"] = "completed"
+    # infrastructure_failure：judge 请求未得到可解析的回答（连接、超时、provider 拒绝请求字段）；failed 保留给此前写入的记录
+    status: Literal["completed", "unavailable", "failed", "infrastructure_failure"] = "completed"
     scores: dict[str, float | None] = Field(default_factory=dict)
     passed: bool | None = None
     deterministic_pass: bool | None = None

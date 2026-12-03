@@ -37,12 +37,14 @@ Citation rules applied by the gate:
 
 `min_max_tokens` and `min_timeout_seconds` are enforced at preflight, and runs that omit `max_tokens` or `timeout_seconds` take these values. Reasoning models spend part of their output budget before writing; an answer that stops at `max_tokens` is recorded as a candidate failure.
 
-A minimal rubric follows the registered structured/Decisions mapping:
+A minimal rubric follows the registered structured/Decisions mapping. A judged run also requires `subject`, the thing the candidate reviewed, which the judge's grading instructions name ("You grade a candidate review of the billing service codebase"), and `reference_evidence`, the answer key. A pack registered without them can still run with deterministic gates; judging it needs a new pack ID with a complete rubric.
 
 ```json
 {
   "id": "billing-review",
   "revision": "1",
+  "subject": "the billing service codebase",
+  "reference_evidence": "# Answer key\n...",
   "items": [
     {
       "id": "grounded",

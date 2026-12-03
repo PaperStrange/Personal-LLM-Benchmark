@@ -49,14 +49,14 @@ def load_rubric(pack_id: str = "t1", *, data_dir: Path | str | None = None) -> d
         rubric.setdefault("revision", pack_manifest(pack_id, data_dir)["revision"])
         return rubric
     rubric = json.loads(ASSETS.joinpath("t1/rubric.json").read_text(encoding="utf-8"))
-    rubric.update(id="t1-review", revision="2", reference_evidence=ASSETS.joinpath("t1/judge-answer-key.md").read_text(encoding="utf-8"))
+    rubric.update(id="t1-review", revision=t1_manifest()["rubric_revision"], reference_evidence=ASSETS.joinpath("t1/judge-answer-key.md").read_text(encoding="utf-8"))
     return rubric
 
 
 def get_pack(pack_id: str, *, data_dir: Path | str | None = None) -> TaskPack:
     pack_id = canonical_pack_id(pack_id)
     if pack_id == "t1":
-        return TaskPack(id="t1", name="T1 global project review", revision=t1_manifest()["revision"], kind="t1", description="Deterministic citation/structure gates; optional independent judge.", prompt=ASSETS.joinpath("t1/prompt.md").read_text(encoding="utf-8"), fixture_files=t1_manifest()["files"], fixture_digest=fixture_digest(), sample_ids=["legacy-billing-review"], scorer_id="t1_gates", rubric_id="t1-review", rubric_revision="2", metadata={"default_repeats": 3, "metric": "deterministic_gate_pass", "citation_coverage_is_recall": False, "rubric_digest": hashlib.sha256(json.dumps(load_rubric("t1"), sort_keys=True).encode()).hexdigest()})
+        return TaskPack(id="t1", name="T1 global project review", revision=t1_manifest()["revision"], kind="t1", description="Deterministic citation/structure gates; optional independent judge.", prompt=ASSETS.joinpath("t1/prompt.md").read_text(encoding="utf-8"), fixture_files=t1_manifest()["files"], fixture_digest=fixture_digest(), sample_ids=["legacy-billing-review"], scorer_id="t1_gates", rubric_id="t1-review", rubric_revision=t1_manifest()["rubric_revision"], metadata={"default_repeats": 3, "metric": "deterministic_gate_pass", "citation_coverage_is_recall": False, "rubric_digest": hashlib.sha256(json.dumps(load_rubric("t1"), sort_keys=True).encode()).hexdigest()})
     if pack_id in ACADEMIC_REVISIONS:
         selected = smoke_ids(pack_id)
         return TaskPack(id=pack_id, name="MMLU-Pro" if pack_id == "mmlu_pro" else "GSM8K", revision=ACADEMIC_REVISIONS[pack_id], kind="academic", description="Frozen smoke subset using the pinned upstream factory and native scorer.", sample_ids=selected, scorer_id="choice" if pack_id == "mmlu_pro" else "match", metadata={"default_repeats": 1, "upstream": f"inspect_evals/{pack_id}", "inspect_evals_version": "0.30.0", "parameters": ACADEMIC_PARAMETERS[pack_id], "metric": "accuracy", "smoke_size": 28 if pack_id == "mmlu_pro" else 20})
@@ -153,6 +153,11 @@ def t1_gate_scorer(sources: dict[str, str] | None = None, manifest: dict | None 
     return t1_gates()
 
 
+def numbered_source(content: str) -> str:
+    # candidate prompt 与 judge input 共用的行号格式
+    return "\n".join(f"{n}: {line}" for n, line in enumerate(content.splitlines(), 1))
+
+
 def build_task(config: Any, *, data_dir: Path | str):
     """Construct the actual upstream task, then select stable frozen sample IDs."""
     from inspect_ai import Task
@@ -167,8 +172,7 @@ def build_task(config: Any, *, data_dir: Path | str):
             raise ValueError("T1 sample selection contains unknown IDs")
         prompt = pack.prompt.split("## Candidate prompt", 1)[-1].strip()
         for name, content in pack_sources(pack_id, data_dir).items():
-            numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(content.splitlines(), 1))
-            prompt += f"\n\n--- SOURCE {name} ---\n{numbered}\n--- END SOURCE ---"
+            prompt += f"\n\n--- SOURCE {name} ---\n{numbered_source(content)}\n--- END SOURCE ---"
         return Task(dataset=[Sample(id=pack.sample_ids[0], input=prompt, metadata={"fixture_digest": pack.fixture_digest, "task_revision": pack.revision})], solver=generate(), scorer=t1_gate_scorer(pack_sources(pack_id, data_dir), pack_manifest(pack_id, data_dir)), name=pack_id + "_review", version=pack.revision, metadata={"pack_id": pack_id, "fixture_digest": pack.fixture_digest, "subjective_judging": "separate", "evidence_class": config.evidence_class})
     if pack_id not in ACADEMIC_REVISIONS:
         raise ValueError(f"{pack_id} is import/archive only; it cannot generate model runs")

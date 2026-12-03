@@ -12,9 +12,13 @@ from llm_workflow_eval.platform.contracts import ProviderProfile, RunConfig
 from llm_workflow_eval.platform.storage import Store
 
 
+PRICE_SOURCE = {"url": "https://developers.openai.com/api/docs/pricing", "retrieved_on": "2026-12-02", "tier": "standard",
+                "context": "short", "cache_write_ttl": "30m"}
+
+
 def profile(**metadata):
     return ProviderProfile(id="priced", model="openai/example", kind="api", input_price_per_million=2,
-        output_price_per_million=4, max_input_tokens=1000, metadata={"bounded_request": True, **metadata})
+        output_price_per_million=4, max_input_tokens=1000, metadata={"bounded_request": True, "price_source": PRICE_SOURCE, **metadata})
 
 
 def test_reservation_uses_highest_declared_input_rate():

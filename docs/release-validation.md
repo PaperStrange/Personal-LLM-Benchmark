@@ -33,6 +33,26 @@ An actual service run with both `socket.socket.connect` and `socket.create_conne
 
 These limits prevent a claim that every live release acceptance criterion is met. The implementation and automated software checks are delivered; live qualification requires the corresponding model/provider/container environment.
 
+## Live checks of the live evaluation iteration
+
+Real provider calls made while delivering the [live evaluation plan](plans/live-evaluation-campaign.md); each row names its evidence. Spend is settled in the application ledger unless stated otherwise.
+
+| Date | Check | Evidence | Spend (USD) |
+|---|---|---|---|
+| 2026-12-03 | T1 on `gpt-6-luna` at 16,384 output tokens and 1,800 s: `stop_reason: stop`, attempt `completed`, gate passed (L-1) | `results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json` | 0.003160 |
+| 2026-12-03 | Decisions judge through `grade_output`, judge adapter revision 2: six controls × 3 repeats, Q1–Q9 pass in every repeat (L-1) | `results/live-probes-2026-12-03/decisions-adapter-revision-2.jsonl` | 0.006082 |
+| 2026-12-03 | Local structured judge (Qwen2.5-7B-Instruct Q4_K_M, llama-cpp-python 0.3.38): one schema-constrained request per rubric item, six controls × 1, every call `completed`; Q1–Q7 fail, so the judge stays unqualified (L-1, D4) | `results/live-probes-2026-12-03/local-qwen2.5-7b-structured-per-item.jsonl` | 0 (compute unmeasured) |
+
+Live tests skip without their environment, and CI does not provide it. Each was run in this workspace on the date shown:
+
+| Test | Needs | Last run | Spend (USD) |
+|---|---|---|---|
+| `tests/test_platform_judges.py::test_live_decisions_judge_grades_grounded_control` | `LLM_BENCH_LIVE_OPENAI=1`, an OpenAI credential | 2026-12-03, passed | 0.000166 |
+| `tests/test_platform_judges.py::test_live_local_structured_judge_sends_one_request_per_item` | `LLM_BENCH_LOCAL_JUDGE_URL`, a loopback OpenAI-compatible server with `qwen2.5-7b-instruct-q4_k_m` | 2026-12-03, passed | 0 |
+| `tests/test_platform_judges.py::test_live_local_judge_timeout_keeps_reservation_uncertain` | as above | 2026-12-03, passed | 0 |
+
+The local server ran with `--logits_all False`: llama-cpp-python's server keeps logits for every prompt token by default, which for Qwen's 152,064-token vocabulary is about 0.6 MB per token, and the default ran out of memory on the 21.7 KB T1 judge input in a 15 GB workspace.
+
 ## Commands
 
 ```bash

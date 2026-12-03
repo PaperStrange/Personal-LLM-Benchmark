@@ -1,0 +1,4 @@
+{"id": "qwen2.5-7b-structured", "model": "openai/qwen2.5-7b-instruct-q4_k_m", "kind": "local",
+ "base_url": "http://127.0.0.1:8089/v1", "max_input_tokens": 65536, "offline": true,
+ "metadata": {"adapter": "structured", "temperature": 0, "seed": 0, "response_format": "json_object_schema",
+              "request_timeout_seconds": 900, "max_output_tokens": 64}}

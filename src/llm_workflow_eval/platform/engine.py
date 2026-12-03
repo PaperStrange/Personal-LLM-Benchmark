@@ -23,6 +23,7 @@ from inspect_ai.model import GenerateConfig, ModelOutput, ModelUsage, get_model
 from inspect_ai.util import LimitExceededError
 
 from .contracts import ProviderProfile, RunConfig
+from .judges import cost_basis, price_source, reported_cost
 
 
 @dataclass
@@ -62,6 +63,8 @@ def request_bound(profile: ProviderProfile, config: RunConfig) -> float:
         raise ValueError("paid profiles require known input and output pricing")
     if profile.metadata.get("bounded_request") is not True:
         raise ValueError("paid profile must declare bounded_request after verifying provider limits")
+    if profile.kind == "api":
+        price_source(profile)
     input_rates = [profile.input_price_per_million]
     for field in ("cached_input_price_per_million", "cache_write_price_per_million"):
         if field in profile.metadata:
@@ -142,7 +145,6 @@ class CampaignBudgetHook(Hooks):
             if ctx.profile.kind == "mock" or (ctx.profile.kind == "local" and ctx.profile.input_price_per_million is None and ctx.profile.output_price_per_million is None):
                 cost = 0.0
             else:
-                from .judges import reported_cost
                 # Inspect ModelUsage.input_tokens explicitly EXCLUDES cached
                 # reads/writes. The shared SDK pricing helper expects an
                 # inclusive input total, so normalize without double-counting.
@@ -157,7 +159,7 @@ class CampaignBudgetHook(Hooks):
                 ctx.usage[key] = ctx.usage.get(key, 0) + (usage.get(key) or 0)
             ctx.usage["api_cost_usd"] = ctx.usage.get("api_cost_usd", 0) + cost
             ctx.usage["compute_cost_usd"] = None
-            ctx.usage["cost_basis"] = "local API charge; compute unmeasured" if ctx.profile.kind == "local" else "registered pricing"
+            ctx.usage["cost_basis"] = cost_basis(ctx.profile)
         except LimitExceededError:
             raise
         except Exception as exc:

@@ -127,7 +127,7 @@ A source-review task on code the owner chooses, registered with the existing `ll
 | A code snapshot: 1–100 text files, at most 2 MB together with prompt and rubric. Private code that has never been published gives the contamination resistance the public fixture cannot. | Snapshots the files, numbers their lines for candidates, and fixes the pack digest; a revised pack takes a new ID |
 | The review prompt: what a reviewer must produce, with the section headings to check | Gates each answer on sections, citation validity and evidence size |
 | An answer key: the known issues as `file:line` anchors in the manifest, and their descriptions in the rubric's `reference_evidence` text, which only the judge sees | Reports citation coverage against the anchors |
-| A rubric: score items with ordered levels and yes/no items | Validates it at registration; judged once Y2 is done |
+| A rubric: score items with ordered levels and yes/no items, and a `subject` naming what the candidate reviews | Validates the items at registration; requires `subject` and `reference_evidence` for judged runs (Y2) |
 
 Several review kinds on the same code become several packs, one per kind; each pack is one task, so k packs give k independent samples for the statistics of the Measurement design.
 
@@ -137,7 +137,7 @@ Exit evidence: the registered packs, each confirmed answer-key item recorded as 
 
 ### Y2 — A judge for your pack (after M1)
 
-The owner writes the pack's development and held-out controls and a reference review that reaches the top level of every rubric item; two reviewers audit the pack. The platform runs the qualification procedure on it. Budget: $1.22 for two qualification runs, outside the current allocation (decision needed when Y2 starts).
+The owner writes the pack's development and held-out controls and a reference review that reaches the top level of every rubric item; two reviewers audit the pack. A pack whose rubric lacks `subject` is registered again under a new ID with it before qualification. The platform runs the qualification procedure on it. Budget: $1.22 for two qualification runs, outside the current allocation (decision needed when Y2 starts).
 
 ### Y3 — Your campaign (after M2)
 

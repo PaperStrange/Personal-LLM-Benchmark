@@ -46,5 +46,5 @@
     "risk register": "\\brisk\\b",
     "30/60/90-day modernization plan": "30\\s*[/\u2013-]\\s*60\\s*[/\u2013-]\\s*90|moderniz"
   },
-  "rubric_revision": "2"
+  "rubric_revision": "3"
 }
