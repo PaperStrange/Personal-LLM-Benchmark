@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -16,12 +17,11 @@ from llm_workflow_eval.platform.budget import BudgetLedger
 from llm_workflow_eval.platform.contracts import RunConfig
 from llm_workflow_eval.platform.service import BenchmarkService
 from llm_workflow_eval.platform.storage import Store
-from tests.conftest import local_profile, start_model_server, stop_model_server
+from tests.conftest import ServerHold, local_profile, start_model_server, stop_model_server
 
 # 预算 hook 在 Inspect 的真实调用路径中先于每个模型请求执行：请求发往本地测试模型（llama-cpp-python server）
 LIVE_BUNDLE = Path(__file__).resolve().parents[1] / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json"
 SHORT = "Reply with the single word hello."
-LONG = "Count from 1 to 3000, one number per line."
 
 
 def priced(base_url: str):
@@ -80,16 +80,28 @@ def test_authorization_failure_blocks_real_dispatch(tmp_path, local_model):
 
 
 def test_lost_connection_dispatches_once_and_retains_reservation(tmp_path):
-    # 专用 server 在生成途中被终止：请求结果不明，只发送一次，预留保持 uncertain
+    # 专用 server 被占住；请求标记为已发送并在 server 排队后终止 server：结果不明，只发送一次，预留保持 uncertain
     process, base_url = start_model_server(tmp_path / "dedicated.log")
-    case = prepare(tmp_path, priced(base_url), LONG, budget=1.0, max_tokens=2000)
-    killer = threading.Timer(2.0, process.kill)
+    case = prepare(tmp_path, priced(base_url), SHORT, budget=1.0)
+    hold = ServerHold(base_url)
+
+    def kill_when_dispatched():
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if [record["status"] for record in case["ledger"].list_reservations(case["run"]["campaign_id"])] == ["dispatched"]:
+                time.sleep(0.5)
+                process.kill()
+                return
+            time.sleep(0.01)
+
+    killer = threading.Thread(target=kill_when_dispatched)
     killer.start()
     try:
         result = execute(case)
     finally:
-        killer.cancel()
+        killer.join()
         stop_model_server(process)
+        hold.release()
     assert result["status"] == "infrastructure_failure", result
     records = case["ledger"].list_reservations(case["run"]["campaign_id"])
     assert [record["status"] for record in records] == ["uncertain"]

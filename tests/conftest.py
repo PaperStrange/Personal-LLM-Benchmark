@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from openai import OpenAI
 
 from llm_workflow_eval.platform.contracts import ProviderProfile
 
@@ -16,8 +17,8 @@ from llm_workflow_eval.platform.contracts import ProviderProfile
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_ALIAS = "smollm2-135m-instruct"
 TEST_PACK = ROOT / "tests/assets/local-model-check/manifest.json"
-# 回答需要数秒且没有要求的标题（gate 失败）的 pack
-SLOW_PACK = ROOT / "tests/assets/local-model-slow/manifest.json"
+# 回答没有要求的标题、gate 失败的 pack
+GATE_FAILURE_PACK = ROOT / "tests/assets/local-model-gate-failure/manifest.json"
 
 
 def model_path() -> Path:
@@ -39,8 +40,9 @@ def start_model_server(log_path: Path, port: int | None = None) -> tuple[subproc
         pytest.skip(f"local test model not downloaded: run scripts/fetch_test_model.py ({path})")
     port = port or free_port()
     log = log_path.open("a")
+    # --interrupt_requests False：新请求不打断正在进行的流式请求，server 按到达顺序逐个处理
     process = subprocess.Popen([sys.executable, "-m", "llama_cpp.server", "--model", str(path), "--model_alias", MODEL_ALIAS,
-                                "--n_ctx", "8192", "--n_threads", "2", "--logits_all", "False",
+                                "--n_ctx", "8192", "--n_threads", "2", "--logits_all", "False", "--interrupt_requests", "False",
                                 "--host", "127.0.0.1", "--port", str(port)], stdout=log, stderr=subprocess.STDOUT)
     base_url = f"http://127.0.0.1:{port}/v1"
     deadline = time.monotonic() + 120
@@ -67,6 +69,21 @@ def stop_model_server(process: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
+
+
+class ServerHold:
+    # 一个禁止结束 token 的流式生成占住 server，直到 release() 断开连接；期间到达的请求排队等待
+    # 占用时长由测试决定，与模型输出长度和 CPU 速度无关
+    def __init__(self, base_url: str):
+        client = OpenAI(base_url=base_url, api_key="local-unused", max_retries=0, timeout=600)
+        self.stream = client.chat.completions.create(
+            model=MODEL_ALIAS, stream=True, max_tokens=7000, temperature=0, seed=0,
+            logit_bias={"0": -100, "1": -100, "2": -100},
+            messages=[{"role": "user", "content": "Write a very long story."}])
+        next(iter(self.stream))
+
+    def release(self) -> None:
+        self.stream.close()
 
 
 def local_profile(base_url: str, **updates) -> ProviderProfile:

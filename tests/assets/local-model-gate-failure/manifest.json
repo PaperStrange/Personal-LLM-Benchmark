@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "local-model-gate-failure",
+  "name": "Local model gate failure",
+  "revision": "1",
+  "description": "The prompt asks for a one-word reply while the gate requires a risk register heading, so every answer fails the gate.",
+  "files": ["notes.txt"],
+  "prompt_file": "prompt.md",
+  "rubric_file": "rubric.json",
+  "sections": {"risk register": "risk register"},
+  "anchors": ["notes.txt:2"],
+  "require_citations": false,
+  "max_evidence_bytes": 16384
+}

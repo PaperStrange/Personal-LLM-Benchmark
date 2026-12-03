@@ -39,7 +39,7 @@ def chromium():
 def running_app(tmp_path, local_model):
     # 候选模型是本地测试模型；两个测试 pack 在应用启动前登记到 data dir
     from llm_workflow_eval.platform.service import BenchmarkService
-    from tests.conftest import SLOW_PACK, TEST_PACK, local_profile
+    from tests.conftest import GATE_FAILURE_PACK, TEST_PACK, local_profile
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -58,7 +58,7 @@ uvicorn.run(create_app(service=service), host='127.0.0.1', port=int(sys.argv[2])
     (data_dir / "profiles.json").write_text(json.dumps([local_profile(local_model.base_url).model_dump(mode="json")]))
     registration = BenchmarkService(data_dir)
     registration.prepare(manifest=TEST_PACK)
-    registration.prepare(manifest=SLOW_PACK)
+    registration.prepare(manifest=GATE_FAILURE_PACK)
     registration.close()
     log_path = tmp_path / "server.log"
     base_url = f"http://127.0.0.1:{port}"
@@ -167,30 +167,49 @@ def test_browser_launch_to_saved_result(chromium, running_app):
         context.close()
 
 
-def test_browser_cancel_restart_and_explicit_resume(chromium, running_app):
+def test_browser_cancel_restart_and_explicit_resume(chromium, running_app, local_model):
+    import threading
     from playwright.sync_api import expect
     from llm_workflow_eval.platform.storage import Store
+    from tests.conftest import ServerHold
 
     base_url, data_dir, restart = running_app
     context = chromium.new_context()
     context.route("**/*", lambda route: route.continue_() if urlparse(route.request.url).hostname == "127.0.0.1" else route.abort())
     page = context.new_page()
+    holds = []
+
+    def hold_after_first_rollout():
+        # 第一个 rollout 完成后占住模型 server：之后的 rollout 排队，run 保持 active，直到测试取消它
+        store = Store(data_dir)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            runs = store.list_runs()
+            if runs and any(attempt.status == "completed" for attempt in store.list_attempts(runs[0]["id"])):
+                holds.append(ServerHold(local_model.base_url))
+                return
+            time.sleep(0.02)
+
+    watcher = threading.Thread(target=hold_after_first_rollout)
     try:
         page.goto(base_url + "/new")
-        # slow pack：每个 rollout 约 6 秒，第一个 rollout 完成后有时间取消
-        page.locator("select[name=pack_id]").select_option("local-model-slow")
+        page.locator("select[name=pack_id]").select_option("local-model-check")
         page.locator("select[name=provider_id]").select_option("local-smollm2")
         page.get_by_label("Repeats", exact=True).fill("3")
-        page.locator("input[name=max_tokens]").fill("2000")
+        page.locator("input[name=max_tokens]").fill("256")
         page.get_by_role("button", name="Check readiness", exact=True).click()
         expect(page.get_by_role("button", name="Start run", exact=True)).to_be_enabled(timeout=15000)
+        watcher.start()
         page.get_by_role("button", name="Start run", exact=True).click()
         page.wait_for_url("**/runs/*", timeout=15000)
         run_url = page.url
         run_id = run_url.rsplit("/", 1)[-1]
-        expect(page.locator("#metric-progress")).to_have_text("1 / 3", timeout=20000)
+        expect(page.locator("#metric-progress")).to_have_text(re.compile(r"^[12] / 3$"), timeout=30000)
+        watcher.join()
+        expect(page.locator("#run-status")).to_have_text("running")
         page.get_by_role("button", name="Cancel", exact=True).click()
         expect(page.locator("#run-status")).to_have_text("cancelled", timeout=15000)
+        holds.pop().release()
         store = Store(data_dir)
         previous = store.get_run(run_id)
         completed = [attempt for attempt in store.list_attempts(run_id) if attempt.status == "completed"]
@@ -210,6 +229,8 @@ def test_browser_cancel_restart_and_explicit_resume(chromium, running_app):
         assert all(item in after_ledger for item in before_ledger)
         assert store.summary(run_id)["completed"] == 3
     finally:
+        for hold in holds:
+            hold.release()
         context.close()
 
 

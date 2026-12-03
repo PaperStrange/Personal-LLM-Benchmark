@@ -8,12 +8,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-from openai import OpenAI
 
 from llm_workflow_eval.platform.budget import IterationLedger
 from llm_workflow_eval.platform.service import BenchmarkService, BusyError
 from llm_workflow_eval.platform.verifier import ASSETS, fixture_digest
-from tests.conftest import (MODEL_ALIAS, SLOW_PACK, TEST_PACK, local_judge, local_profile, run_request, start_model_server,
+from tests.conftest import (GATE_FAILURE_PACK, TEST_PACK, ServerHold, local_judge, local_profile, run_request, start_model_server,
                             stop_model_server)
 
 # 生命周期集成：与浏览器、CLI 相同的 service，候选模型与 judge 是本地测试模型（llama-cpp-python server）
@@ -23,7 +22,7 @@ def local_service(root: Path, base_url: str, *, judge=None, iteration: Iteration
     profiles = [local_profile(base_url).model_dump(mode="json")] + ([judge.model_dump(mode="json")] if judge else [])
     service = BenchmarkService(root, profiles=profiles, iteration=iteration)
     service.prepare(manifest=TEST_PACK)
-    service.prepare(manifest=SLOW_PACK)
+    service.prepare(manifest=GATE_FAILURE_PACK)
     return service
 
 
@@ -104,10 +103,10 @@ def test_effective_profile_change_blocks_regrading(tmp_path, local_model):
 
 
 def test_failed_gate_never_dispatches_judge(tmp_path, local_model):
-    # slow pack 的回答没有要求的标题：gate 失败，judge 从不发送请求、从不预留
+    # 这个 pack 的回答没有要求的标题：gate 失败，judge 从不发送请求、从不预留
     service = local_service(tmp_path / "data", local_model.base_url, judge=local_judge(local_model.base_url))
     before = local_model.requests()
-    run = service.start(run_request("local-model-slow", 1, judge_profile_id="local-judge"), background=False)
+    run = service.start(run_request("local-model-gate-failure", 1, judge_profile_id="local-judge"), background=False)
     assert run["status"] == "completed"
     assert run["summary"]["deterministic_failed"] == 1
     assert [grade["judge_id"] for grade in run["grades"]] == ["deterministic"]
@@ -230,18 +229,6 @@ def test_bundle_paths_are_rejected_before_archive_commit(tmp_path, unsafe):
     assert destination.list_runs() == []
 
 
-def occupy(base_url: str) -> threading.Thread:
-    # 向 server 发送一个约 6 秒的长生成请求；server 一次处理一个请求，之后的 judge 请求在队列中等待
-    def generate():
-        client = OpenAI(base_url=base_url, api_key="local-unused", max_retries=0, timeout=120)
-        client.chat.completions.create(model=MODEL_ALIAS, temperature=0, seed=0, max_tokens=2000,
-                                       messages=[{"role": "user", "content": "Count from 1 to 3000, one number per line."}])
-    thread = threading.Thread(target=generate)
-    thread.start()
-    time.sleep(0.5)
-    return thread
-
-
 @pytest.mark.parametrize("finish", ["completed", "cancelled"])
 def test_background_regrade_is_active_before_worker_and_preserves_stop(tmp_path, finish):
     process, base_url = start_model_server(tmp_path / "server.log")
@@ -249,10 +236,10 @@ def test_background_regrade_is_active_before_worker_and_preserves_stop(tmp_path,
     try:
         run = service.start(run_request("local-model-check", 2, judge_profile_id="local-judge"), background=False)
         assert len(run["grades"]) == 4
-        busy = occupy(base_url)
+        hold = ServerHold(base_url)
         active = service.grade(run["id"], background=True)
         assert active["status"] == "running"
-        # worker 的第一个 judge 请求已预留并排在长生成之后；此时 run 仍处于 running
+        # worker 的第一个 judge 请求已预留并排在占住 server 的生成之后；此时 run 仍处于 running
         deadline = time.monotonic() + 30
         while reservation_count(service, "judge") < 3 and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -260,7 +247,7 @@ def test_background_regrade_is_active_before_worker_and_preserves_stop(tmp_path,
         assert service.get_run(run["id"])["status"] == "running"
         if finish == "cancelled":
             service.cancel(run["id"])
-        busy.join()
+        hold.release()
         service._thread.join(60)
         assert not service._thread.is_alive()
         final = service.get_run(run["id"])

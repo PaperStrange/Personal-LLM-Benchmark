@@ -1,5 +1,5 @@
 {
-  "id": "local-model-slow",
+  "id": "local-model-gate-failure",
   "revision": "1",
   "subject": "the release notes",
   "reference_evidence": "The build server is Juniper (notes.txt:2).",
