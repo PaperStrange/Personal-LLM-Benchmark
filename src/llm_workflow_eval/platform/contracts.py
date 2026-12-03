@@ -71,7 +71,7 @@ class TaskPack(Contract):
 class ProviderProfile(Contract):
     id: str = Field(min_length=1)
     model: str = Field(min_length=1)
-    kind: Literal["local", "api", "mock"] = "local"
+    kind: Literal["local", "api"] = "local"
     base_url: str | None = None
     api_key_env: str | None = None
     input_price_per_million: float | None = Field(default=None, ge=0)
@@ -80,11 +80,13 @@ class ProviderProfile(Contract):
     offline: bool = False
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def simulation_backend_matches_provenance(self) -> "ProviderProfile":
-        if self.model.startswith("mockllm/") != (self.kind == "mock"):
-            raise ValueError("mockllm models must use kind='mock'; mock profiles must use a mockllm model")
-        return self
+    @field_validator("model")
+    @classmethod
+    def real_model(cls, model: str) -> str:
+        # 只登记真实模型；Inspect 的 mockllm 不是模型
+        if model.startswith("mockllm/"):
+            raise ValueError("Inspect mockllm models cannot be registered; register a local or API model")
+        return model
 
     @field_validator("api_key_env")
     @classmethod
@@ -96,9 +98,8 @@ class ProviderProfile(Contract):
 
     @property
     def paid(self) -> bool:
-        # 有 API 费用的 profile：api 类型，或登记了价格的本地 profile；mock 没有费用
-        return self.kind != "mock" and (self.kind == "api" or self.input_price_per_million is not None
-                                        or self.output_price_per_million is not None)
+        # 有 API 费用的 profile：api 类型，或登记了价格的本地 profile
+        return self.kind == "api" or self.input_price_per_million is not None or self.output_price_per_million is not None
 
     def local_endpoint(self) -> Any:
         # 本地 profile 只允许回环地址上的 OpenAI 兼容端点，路径以 /v1 结尾（例如 http://127.0.0.1:11434/v1）

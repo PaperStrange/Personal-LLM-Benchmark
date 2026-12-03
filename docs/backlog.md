@@ -38,7 +38,7 @@ Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/revie
 
 | ID | Deliverable | Backlog items | Acceptance evidence | Status |
 |---|---|---|---|---|
-| L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | DONE except the browser view of a truncated attempt, which needs a T1 answer longer than 16,384 tokens |
+| L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | DONE (browser view of a truncated attempt: `test_browser_shows_a_truncated_answer_as_a_candidate_failure` on the local test model) |
 | L-2 | Judge qualification with development, held-out, null and size controls | C-1, C-2 | `qualified` record for `gpt-6-luna-decisions` on `t1` | SPRINT (Decisions passed Q1–Q9 3/3 on the development controls through `grade_output`, judge adapter revision 2, 2026-12-03) |
 | L-3 | Calibration tooling, pass@k estimators, cross-judge report | C-3, B-3, F-2, E-1 | Tooling exercised on Campaign 1 outputs | SPRINT (human grades and the further campaign: decision D5) |
 | L-4 | Campaign plans, measures, report engine with intervals, charts | E-3, D-2 | Estimator, report and Chromium tests; budget-refusal campaign | SPRINT |
@@ -48,7 +48,7 @@ Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/revie
 | L-8 | Automated T2 orchestration, damage items, planting in the package | B-2 | CI Docker controls; live `t2-run` per adapter on a Docker host | SPRINT (live attempts: decision D8) |
 | L-9 | T3 installation pack; Ruflo profile | G-2 | CI T3 tests; live `t3` and Ruflo `gate-probe` evidence | SPRINT (live attempts: decision D8) |
 | L-10 | Legacy conversion, archive tags, documentation repairs | — | Conversion and link tests | SPRINT |
-| L-11 | Mock-free tests, live CI job, release validation | — | CI green; no mock or fake in `src` or `tests` | SPRINT |
+| L-11 | Mock-free tests, live CI job, release validation | — | CI green; no mock or fake in `src` or `tests` | SPRINT (platform tests mock-free on a local test model, 2026-12-03; the v1 evaluator's `mock_typesafe` leaves with L-10; `live` CI job: decision D3) |
 
 ---
 

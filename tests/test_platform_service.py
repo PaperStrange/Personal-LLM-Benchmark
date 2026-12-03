@@ -1,155 +1,209 @@
-"""Lifecycle integration through the same service used by browser and CLI."""
 import base64
 import hashlib
 import json
+import os
+import threading
+import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
+from openai import OpenAI
 
-from llm_workflow_eval.platform.budget import BudgetExceeded
-from llm_workflow_eval.platform.contracts import ProviderProfile
+from llm_workflow_eval.platform.budget import IterationLedger
 from llm_workflow_eval.platform.service import BenchmarkService, BusyError
-from llm_workflow_eval.platform.verifier import VerificationResult, fixture_digest
+from llm_workflow_eval.platform.verifier import ASSETS, fixture_digest
+from tests.conftest import (MODEL_ALIAS, SLOW_PACK, TEST_PACK, local_judge, local_profile, run_request, start_model_server,
+                            stop_model_server)
+
+# 生命周期集成：与浏览器、CLI 相同的 service，候选模型与 judge 是本地测试模型（llama-cpp-python server）
 
 
-def result(status="completed", value=1):
-    return {"status": status, "output": "complete candidate output", "error": None if status == "completed" else "transport interrupted",
-            "scores": {"t1_gates": {"value": value}}, "usage": {"api_cost_usd": 0}, "logs": []}
+def local_service(root: Path, base_url: str, *, judge=None, iteration: IterationLedger | None = None) -> BenchmarkService:
+    profiles = [local_profile(base_url).model_dump(mode="json")] + ([judge.model_dump(mode="json")] if judge else [])
+    service = BenchmarkService(root, profiles=profiles, iteration=iteration)
+    service.prepare(manifest=TEST_PACK)
+    service.prepare(manifest=SLOW_PACK)
+    return service
 
 
-def test_resume_keeps_completed_work_and_retry_identity(tmp_path, monkeypatch):
-    calls = []
-    def execute(*args, **kwargs):
-        calls.append(kwargs["attempt_id"])
-        return result("infrastructure_failure" if len(calls) == 2 else "completed")
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", execute)
-    service = BenchmarkService(tmp_path)
-    first = service.start({"pack_id": "t1", "provider_id": "mock", "repeats": 3}, background=False)
+def iteration_ledger(root: Path) -> IterationLedger:
+    ledger = IterationLedger(root / "iteration-ledger.sqlite")
+    ledger.initialize(11.0, 0.5)
+    return ledger
+
+
+def priced_judge(base_url: str):
+    return local_judge(base_url, id="priced-judge", input_price_per_million=1.0, output_price_per_million=1.0,
+                       metadata={**local_judge(base_url).metadata, "bounded_request": True})
+
+
+def reservation_count(service, kind: str) -> int:
+    with service.store.connection() as conn:
+        return conn.execute("SELECT COUNT(*) FROM reservations WHERE kind=?", (kind,)).fetchone()[0]
+
+
+def test_resume_keeps_completed_work_and_retry_identity(tmp_path):
+    # 第一个 rollout 完成后终止 server：下一个 rollout 失去连接，run 以 infrastructure_failure 停止；在同一端口重启后显式 resume
+    log = tmp_path / "server.log"
+    process, base_url = start_model_server(log)
+    service = local_service(tmp_path / "data", base_url)
+
+    def stop_after_first_rollout():
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            runs = service.store.list_runs()
+            if runs and any(attempt.status == "completed" for attempt in service.store.list_attempts(runs[0]["id"])):
+                process.kill()
+                return
+            time.sleep(0.02)
+
+    watcher = threading.Thread(target=stop_after_first_rollout)
+    watcher.start()
+    try:
+        first = service.start(run_request("local-model-check", 3), background=False)
+    finally:
+        watcher.join()
+        stop_model_server(process)
     assert first["status"] == "infrastructure_failure"
     assert first["summary"]["rollouts"] == 2
-    resumed = service.resume(first["id"], background=False)
+    process, _ = start_model_server(log, port=urlparse(base_url).port)
+    try:
+        resumed = service.resume(first["id"], background=False)
+        graded = service.grade(first["id"], background=False)
+    finally:
+        stop_model_server(process)
     assert resumed["status"] == "completed"
-    assert len(calls) == 4
+    assert [attempt["status"] for attempt in resumed["attempts"]] == ["completed", "infrastructure_failure", "completed", "completed"]
     assert resumed["summary"]["rollouts"] == 3
     assert resumed["attempts"][2]["parent_attempt_id"] == first["attempts"][1]["id"]
     assert resumed["attempts"][2]["rollout_id"] == first["attempts"][1]["rollout_id"]
-    campaign_id = resumed["campaign_id"]
-    graded = service.grade(first["id"], background=False)
+    assert resumed["attempts"][0] == first["attempts"][0]
     assert graded["summary"]["rollouts"] == 3
-    assert graded["campaign_id"] == campaign_id
+    assert graded["campaign_id"] == resumed["campaign_id"]
     assert len(graded["grades"]) == 6
 
 
-def test_candidate_failure_does_not_abort_remaining_samples(tmp_path, monkeypatch):
-    responses = iter([result("candidate_failure"), result()])
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: next(responses))
-    service = BenchmarkService(tmp_path)
-    run = service.start({"pack_id": "t1", "provider_id": "mock", "repeats": 2}, background=False)
+def test_candidate_failure_does_not_abort_remaining_samples(tmp_path, local_model):
+    # 8 个输出 token 截断回答：每个 rollout 都是候选失败，run 仍完成全部 rollout
+    service = local_service(tmp_path / "data", local_model.base_url)
+    run = service.start(run_request("local-model-check", 2, max_tokens=8), background=False)
     assert run["status"] == "completed"
-    assert run["summary"]["candidate_failures"] == 1
-    assert len(run["grades"]) == 1
+    assert run["summary"]["candidate_failures"] == 2
+    assert [attempt["error"] for attempt in run["attempts"]] == ["Output truncated at max_tokens"] * 2
+    assert run["grades"] == []
 
 
-def test_effective_profile_change_blocks_regrading(tmp_path, monkeypatch):
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: result())
-    service = BenchmarkService(tmp_path)
-    run = service.start({"pack_id": "t1", "provider_id": "mock", "repeats": 1}, background=False)
-    service.profiles["mock"] = service.profiles["mock"].model_copy(update={"model": "mockllm/different"})
+def test_effective_profile_change_blocks_regrading(tmp_path, local_model):
+    service = local_service(tmp_path / "data", local_model.base_url)
+    run = service.start(run_request("local-model-check", 1), background=False)
+    service.profiles["local-smollm2"] = service.profiles["local-smollm2"].model_copy(update={"max_input_tokens": 4096})
     with pytest.raises(ValueError, match="settings changed"):
         service.grade(run["id"], background=False)
     assert len(service.get_run(run["id"])["grades"]) == 1
 
 
-LIVE_BUNDLE = Path(__file__).resolve().parents[1] / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json"
-# 已登记价格的本地 judge；端口 9 上没有服务，下面两个测试都在发出任何请求之前停止
-PRICED_JUDGE = ProviderProfile(id="priced-local-judge", model="openai/qwen2.5-7b-instruct-q4_k_m", kind="local",
-    base_url="http://127.0.0.1:9/v1", input_price_per_million=1.0, output_price_per_million=1.0, max_input_tokens=65536, offline=True,
-    metadata={"adapter": "structured", "temperature": 0, "seed": 0, "response_format": "json_object_schema",
-              "request_timeout_seconds": 900, "max_output_tokens": 64, "bounded_request": True})
+def test_failed_gate_never_dispatches_judge(tmp_path, local_model):
+    # slow pack 的回答没有要求的标题：gate 失败，judge 从不发送请求、从不预留
+    service = local_service(tmp_path / "data", local_model.base_url, judge=local_judge(local_model.base_url))
+    before = local_model.requests()
+    run = service.start(run_request("local-model-slow", 1, judge_profile_id="local-judge"), background=False)
+    assert run["status"] == "completed"
+    assert run["summary"]["deterministic_failed"] == 1
+    assert [grade["judge_id"] for grade in run["grades"]] == ["deterministic"]
+    assert local_model.requests() == before + 1
+    assert reservation_count(service, "judge") == 0
 
 
-def judged_attempt(tmp_path, output: str, budget: float):
-    # 真实 service 与 store；candidate 输出是已提交 live run 的回答或一段未通过 gate 的文本
-    bundle = json.loads(LIVE_BUNDLE.read_text(encoding="utf-8"))
-    candidate = bundle["records"]["run"]["config"]["provider_config"]["candidate"]
-    service = BenchmarkService(tmp_path, profiles=[candidate, PRICED_JUDGE.model_dump(mode="json")])
-    config = service._config({"pack_id": "t1", "provider_id": candidate["id"], "judge_profile_id": PRICED_JUDGE.id, "repeats": 1, "budget_usd": budget})
-    run = service.store.create_run(config)
-    attempt = service.store.create_attempt(run["id"], "legacy-billing-review")
-    attempt = service.store.complete_attempt(attempt.id, "completed", output=output)
-    return service, config, run, attempt
+def test_judged_run_grades_each_rollout_with_the_local_judge(tmp_path, local_model):
+    service = local_service(tmp_path / "data", local_model.base_url, judge=local_judge(local_model.base_url))
+    run = service.start(run_request("local-model-check", 2, judge_profile_id="local-judge"), background=False)
+    assert run["status"] == "completed"
+    judged = [grade for grade in run["grades"] if grade["judge_id"] == "local-judge"]
+    assert len(judged) == 2
+    assert all(grade["status"] == "completed" and grade["metadata"]["adapter_revision"] == "2" for grade in judged)
+    assert reservation_count(service, "judge") == 2
 
 
-def reservation_count(service) -> int:
-    with service.store.connection() as conn:
-        return conn.execute("SELECT COUNT(*) FROM reservations").fetchone()[0]
+def test_judge_budget_stop_is_administrative(tmp_path, local_model):
+    # 已登记价格的 judge 一个请求的上限为 (8192 + 16) / 1e6 = $0.008208；campaign 预算 $0.005 不足以覆盖，
+    # run 在第一个 rollout 后以 budget_stopped 停止
+    ledger = iteration_ledger(tmp_path)
+    service = local_service(tmp_path / "data", local_model.base_url, judge=priced_judge(local_model.base_url), iteration=ledger)
+    run = service.start(run_request("local-model-check", 3, judge_profile_id="priced-judge", budget_usd=0.005), background=False)
+    assert run["status"] == "budget_stopped"
+    assert len(run["attempts"]) == 1
+    assert run["summary"]["candidate_failures"] == 0
+    assert reservation_count(service, "judge") == 0
+    assert ledger.close(run["campaign_id"])["returned_usd"] == pytest.approx(0.005)
 
 
-def test_failed_gate_never_dispatches_judge(tmp_path):
-    service, config, run, attempt = judged_attempt(tmp_path, "defective evidence without headings or citations", 1.0)
-    service._judge_attempt(attempt, config)
-    assert service.get_run(run["id"])["grades"] == []
-    assert reservation_count(service) == 0
+def test_priced_local_judge_settles_its_reported_usage(tmp_path, local_model):
+    ledger = iteration_ledger(tmp_path)
+    service = local_service(tmp_path / "data", local_model.base_url, judge=priced_judge(local_model.base_url), iteration=ledger)
+    run = service.start(run_request("local-model-check", 1, judge_profile_id="priced-judge", budget_usd=0.05), background=False)
+    judged = [grade for grade in run["grades"] if grade["judge_id"] == "priced-judge"][0]
+    assert judged["status"] == "completed"
+    expected = (judged["usage"]["input_tokens"] + judged["usage"]["output_tokens"]) / 1e6
+    assert judged["metadata"]["api_cost_usd"] == pytest.approx(expected)
+    assert judged["metadata"]["cost_basis"] == "registered local pricing"
+    assert run["summary"]["budget"]["uncertain_usd"] == 0
+    assert ledger.close(run["campaign_id"])["used_usd"] == pytest.approx(expected)
 
 
-def test_judge_budget_stop_is_administrative(tmp_path):
-    bundle = json.loads(LIVE_BUNDLE.read_text(encoding="utf-8"))
-    review = bundle["records"]["attempts"][0]["output"]
-    service, config, run, attempt = judged_attempt(tmp_path, review, 0.001)
-    # 预算不足以覆盖 judge 请求上限：BudgetExceeded 向上传递给 run 循环，不记录为 judge 失败
-    with pytest.raises(BudgetExceeded):
-        service._judge_attempt(attempt, config)
-    assert service.get_run(run["id"])["grades"] == []
-    assert reservation_count(service) == 0
-
-
-def test_worker_lock_prevents_duplicate_dispatch_and_false_recovery(tmp_path):
-    first = BenchmarkService(tmp_path)
+def test_worker_lock_prevents_duplicate_dispatch_and_false_recovery(tmp_path, local_model):
+    first = local_service(tmp_path / "data", local_model.base_url)
     lock = first._acquire()
     try:
-        second = BenchmarkService(tmp_path)
+        second = BenchmarkService(tmp_path / "data", profiles=[local_profile(local_model.base_url).model_dump(mode="json")])
+        before = local_model.requests()
         with pytest.raises(BusyError):
-            second.start({"pack_id": "t1", "provider_id": "mock"})
+            second.start(run_request("local-model-check", 1))
         assert second.list_runs() == []
+        assert local_model.requests() == before
     finally:
         first._release(lock)
 
 
-def submission(root):
+def submission(root: Path, control: str) -> dict:
     root.mkdir()
     manifest = {"schema_version": 1, "task_version": "t2-v2", "fixture_digest": fixture_digest(),
-                "provenance": {"kind": "simulation", "source": "test"}, "patch": "nested/patch.diff",
+                "provenance": {"kind": "agents-export", "source": "packaged verifier control"}, "patch": "nested/patch.diff",
                 "plan": "nested/PLAN.md", "review": "nested/REVIEW.md", "trace": "trace.json"}
     (root / "nested").mkdir()
-    for key in ("patch", "plan", "review", "trace"):
+    (root / manifest["patch"]).write_bytes((ASSETS / "controls" / f"{control}.diff").read_bytes())
+    for key in ("plan", "review", "trace"):
         (root / manifest[key]).write_text(key + " supplied evidence")
     (root / "manifest.json").write_text(json.dumps(manifest))
     return manifest
 
 
-@pytest.mark.parametrize("status,score", [("passed", 1.0), ("failed", 0.0), ("infrastructure_failure", None)])
-def test_t2_persists_before_verification_and_keeps_nested_evidence(tmp_path, monkeypatch, status, score):
-    path = tmp_path / "incoming"
-    manifest = submission(path)
+def test_t2_unavailable_verifier_is_unscored_and_keeps_nested_evidence(tmp_path):
+    # 不存在的 verifier image：verification 是 infrastructure failure，提交的证据仍完整保存
+    manifest = submission(tmp_path / "incoming", "good")
     service = BenchmarkService(tmp_path / "data")
-    def verify(snapshot, **kwargs):
-        runs = service.list_runs()
-        assert len(runs) == 1 and runs[0]["status"] == "running"
-        assert len(service.store.list_attempts(runs[0]["id"])) == 1
-        assert (snapshot / manifest["patch"]).read_bytes() == (path / manifest["patch"]).read_bytes()
-        return VerificationResult(status, score, fixture_digest=manifest["fixture_digest"], provenance=manifest["provenance"])
-    monkeypatch.setattr("llm_workflow_eval.platform.verifier.verify_submission", verify)
-    run = service.import_t2(path)
-    assert run["config"]["evidence_class"] == "simulation"
-    assert run["status"] == ("infrastructure_failure" if score is None else "completed")
-    assert len(run["grades"]) == (0 if score is None else 1)
+    run = service.import_t2(tmp_path / "incoming", image="llm-bench-verifier:missing-test-image")
+    assert run["config"]["evidence_class"] == "imported"
+    assert run["status"] == "infrastructure_failure"
+    assert run["grades"] == []
+    assert len(run["attempts"]) == 1
     assert (service.data_dir / "artifacts" / run["id"] / "submission" / manifest["plan"]).is_file()
 
 
-def test_bundle_roundtrip_preserves_identity_and_rejects_mutation(tmp_path, monkeypatch):
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: result())
-    source = BenchmarkService(tmp_path / "source")
-    run = source.start({"pack_id": "t1", "provider_id": "mock", "repeats": 1}, background=False)
+@pytest.mark.skipif(os.environ.get("LLM_BENCH_DOCKER_TESTS") != "1", reason="requires an explicitly prepared Docker verifier")
+@pytest.mark.parametrize("control,score", [("good", 1.0), ("defective", 0.0)])
+def test_t2_verified_controls_are_graded_and_keep_nested_evidence(tmp_path, control, score):
+    manifest = submission(tmp_path / "incoming", control)
+    service = BenchmarkService(tmp_path / "data")
+    run = service.import_t2(tmp_path / "incoming")
+    assert run["status"] == "completed"
+    assert [grade["scores"] for grade in run["grades"]][0]["functionality"] == score
+    assert (service.data_dir / "artifacts" / run["id"] / "submission" / manifest["plan"]).is_file()
+
+
+def test_bundle_roundtrip_preserves_identity_and_rejects_mutation(tmp_path, local_model):
+    source = local_service(tmp_path / "source", local_model.base_url)
+    run = source.start(run_request("local-model-check", 1), background=False)
     bundle = source.export_bundle(run["id"])
     destination = BenchmarkService(tmp_path / "destination")
     imported = destination.import_bundle(bundle)
@@ -163,14 +217,12 @@ def test_bundle_roundtrip_preserves_identity_and_rejects_mutation(tmp_path, monk
 
 
 @pytest.mark.parametrize("unsafe", ["logs", "logs/./a", "logs//a", "logs/../../outside", "/tmp/bad", "artifacts/../bad"])
-def test_bundle_paths_are_rejected_before_archive_commit(tmp_path, monkeypatch, unsafe):
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: result())
-    source = BenchmarkService(tmp_path / "source")
-    run = source.start({"pack_id": "t1", "provider_id": "mock", "repeats": 1}, background=False)
-    path = source.export_bundle(run["id"])
-    payload = json.loads(path.read_text())
+def test_bundle_paths_are_rejected_before_archive_commit(tmp_path, unsafe):
+    # 已提交的 live bundle 加上一个路径不安全的 artifact：导入在写入任何记录之前被拒绝
+    payload = json.loads((Path(__file__).resolve().parents[1] / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json").read_text())
     data = b"untrusted"
-    payload["artifacts"] = [{"path": unsafe, "sha256": hashlib.sha256(data).hexdigest(), "data": base64.b64encode(data).decode()}]
+    payload["artifacts"] = payload["artifacts"] + [{"path": unsafe, "sha256": hashlib.sha256(data).hexdigest(), "data": base64.b64encode(data).decode()}]
+    path = tmp_path / "bundle.json"
     path.write_text(json.dumps(payload))
     destination = BenchmarkService(tmp_path / "destination")
     with pytest.raises(ValueError):
@@ -178,40 +230,54 @@ def test_bundle_paths_are_rejected_before_archive_commit(tmp_path, monkeypatch, 
     assert destination.list_runs() == []
 
 
-@pytest.mark.parametrize("finish", ["completed", "cancelled", "budget_stopped"])
-def test_background_regrade_is_active_before_worker_and_preserves_stop(tmp_path, monkeypatch, finish):
-    import threading
-    monkeypatch.setattr("llm_workflow_eval.platform.engine.execute_sample", lambda *a, **k: result())
-    service = BenchmarkService(tmp_path)
-    run = service.start({"pack_id": "t1", "provider_id": "mock", "repeats": 2}, background=False)
-    entered = threading.Event()
-    release = threading.Event()
-    grade_run = service._grade_run
-    def delayed_grade(run_id, previous_status=None):
-        entered.set()
-        assert release.wait(5), "test did not release delayed grader"
-        return grade_run(run_id, previous_status=previous_status)
-    monkeypatch.setattr(service, "_grade_run", delayed_grade)
-    if finish == "budget_stopped":
-        def exhausted(*args, **kwargs):
-            raise BudgetExceeded("regrade budget exhausted")
-        monkeypatch.setattr(service, "_save_native_grade", exhausted)
+def occupy(base_url: str) -> threading.Thread:
+    # 向 server 发送一个约 6 秒的长生成请求；server 一次处理一个请求，之后的 judge 请求在队列中等待
+    def generate():
+        client = OpenAI(base_url=base_url, api_key="local-unused", max_retries=0, timeout=120)
+        client.chat.completions.create(model=MODEL_ALIAS, temperature=0, seed=0, max_tokens=2000,
+                                       messages=[{"role": "user", "content": "Count from 1 to 3000, one number per line."}])
+    thread = threading.Thread(target=generate)
+    thread.start()
+    time.sleep(0.5)
+    return thread
+
+
+@pytest.mark.parametrize("finish", ["completed", "cancelled"])
+def test_background_regrade_is_active_before_worker_and_preserves_stop(tmp_path, finish):
+    process, base_url = start_model_server(tmp_path / "server.log")
+    service = local_service(tmp_path / "data", base_url, judge=local_judge(base_url))
     try:
+        run = service.start(run_request("local-model-check", 2, judge_profile_id="local-judge"), background=False)
+        assert len(run["grades"]) == 4
+        busy = occupy(base_url)
         active = service.grade(run["id"], background=True)
-        assert entered.wait(5)
-        # The worker is deliberately blocked before its first database action.
         assert active["status"] == "running"
+        # worker 的第一个 judge 请求已预留并排在长生成之后；此时 run 仍处于 running
+        deadline = time.monotonic() + 30
+        while reservation_count(service, "judge") < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert reservation_count(service, "judge") == 3
         assert service.get_run(run["id"])["status"] == "running"
-        assert len(service.get_run(run["id"])["grades"]) == 2
         if finish == "cancelled":
             service.cancel(run["id"])
-        release.set()
-        service._thread.join(5)
+        busy.join()
+        service._thread.join(60)
         assert not service._thread.is_alive()
         final = service.get_run(run["id"])
         assert final["status"] == finish
         assert final["summary"]["rollouts"] == 2
-        assert len(final["grades"]) == (4 if finish == "completed" else 2)
+        assert len(final["grades"]) == (6 if finish == "completed" else 5)
     finally:
-        release.set()
         service.close()
+        stop_model_server(process)
+
+
+def test_regrade_after_the_campaign_closed_is_budget_stopped(tmp_path, local_model):
+    ledger = iteration_ledger(tmp_path)
+    service = local_service(tmp_path / "data", local_model.base_url, judge=priced_judge(local_model.base_url), iteration=ledger)
+    run = service.start(run_request("local-model-check", 2, judge_profile_id="priced-judge", budget_usd=0.2), background=False)
+    assert run["status"] == "completed"
+    ledger.close(run["campaign_id"])
+    final = service.grade(run["id"], background=False)
+    assert final["status"] == "budget_stopped"
+    assert len(final["grades"]) == 4

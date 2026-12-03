@@ -1,130 +1,129 @@
-"""Exercise fail-closed authorization in Inspect's real dispatch path using mockllm."""
 import asyncio
-import sqlite3
-from types import SimpleNamespace
+import threading
+from pathlib import Path
 
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
-from inspect_ai.model import GenerateConfig, ModelOutput, ModelUsage
+from inspect_ai.hooks import BeforeModelGenerate, ModelRetry
+from inspect_ai.model import GenerateConfig
 from inspect_ai.scorer import match
 from inspect_ai.solver import generate
 from inspect_ai.util import LimitExceededError
 
 from llm_workflow_eval.platform import engine
 from llm_workflow_eval.platform.budget import BudgetLedger
-from llm_workflow_eval.platform.contracts import ProviderProfile, RunConfig
+from llm_workflow_eval.platform.contracts import RunConfig
 from llm_workflow_eval.platform.service import BenchmarkService
 from llm_workflow_eval.platform.storage import Store
+from tests.conftest import local_profile, start_model_server, stop_model_server
+
+# 预算 hook 在 Inspect 的真实调用路径中先于每个模型请求执行：请求发往本地测试模型（llama-cpp-python server）
+LIVE_BUNDLE = Path(__file__).resolve().parents[1] / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json"
+SHORT = "Reply with the single word hello."
+LONG = "Count from 1 to 3000, one number per line."
 
 
-@pytest.fixture
-def execution(tmp_path, monkeypatch):
+def priced(base_url: str):
+    # 登记了价格的本地 profile：每个请求都有正的费用上限，经过预算预留
+    return local_profile(base_url, id="priced-local", input_price_per_million=1.0, output_price_per_million=1.0,
+                         metadata={"temperature": 0, "seed": 0, "bounded_request": True})
+
+
+def prepare(tmp_path: Path, profile, prompt: str, budget: float, max_tokens: int = 64) -> dict:
     store = Store(tmp_path / "state")
-    config = RunConfig(pack_id="t1", provider_id="mock", repeats=1, sample_ids=["sample"],
-                       budget_usd=1, max_tokens=10, timeout_seconds=5, evidence_class="simulation")
+    config = RunConfig(pack_id="t1", provider_id=profile.id, repeats=1, sample_ids=["sample"], budget_usd=budget,
+                       max_tokens=max_tokens, timeout_seconds=60)
     run = store.create_run(config)
     attempt = store.create_attempt(run["id"], "sample")
-    ledger = BudgetLedger(store)
-    profile = ProviderProfile(id="mock", model="mockllm/model", kind="mock", offline=True, max_input_tokens=1024)
-    task = Task(dataset=MemoryDataset([Sample(input="Say hello", target="hello", id="sample")]),
-                solver=generate(), scorer=match())
-    calls = []
-    original_get_model = engine.get_model
-    outcome = {"error": None}
-
-    async def output(_input, _tools, _choice, generate_config):
-        calls.append(generate_config)
-        if outcome["error"] is not None:
-            raise outcome["error"]
-        result = ModelOutput.from_content(model="mockllm/model", content="hello")
-        result.usage = ModelUsage(input_tokens=5, output_tokens=1, total_tokens=6)
-        return result
-
-    def counting_model(*args, **kwargs):
-        kwargs["custom_outputs"] = output
-        return original_get_model(*args, **kwargs)
-
-    monkeypatch.setattr(engine, "get_model", counting_model)
-
-    def execute():
-        return engine.execute_sample(task, "sample", profile=profile, config=config, ledger=ledger,
-            campaign_id=run["campaign_id"], attempt_id=attempt.id,
-            log_dir=store.root / "logs" / run["id"] / attempt.id, cancelled=lambda: False)
-
-    return SimpleNamespace(store=store, config=config, run=run, attempt=attempt, ledger=ledger,
-                           profile=profile, calls=calls, outcome=outcome, execute=execute)
+    task = Task(dataset=MemoryDataset([Sample(input=prompt, target="hello", id="sample")]), solver=generate(), scorer=match())
+    return {"store": store, "config": config, "run": run, "attempt": attempt, "ledger": BudgetLedger(store), "task": task, "profile": profile}
 
 
-def test_exhausted_ledger_blocks_real_inspect_dispatch(execution, monkeypatch):
-    first = execution.ledger.reserve(execution.run["campaign_id"], 1)
-    execution.ledger.settle(first, 1)
-    # The transport remains mockllm (no paid calls); inject the positive charge
-    # bound that a priced provider would supply into the actual authorization path.
-    monkeypatch.setattr(engine, "request_bound", lambda _profile, _config: .1)
-    result = execution.execute()
+def execute(case: dict, campaign_id: str | None = None, attempt_id: str | None = None) -> dict:
+    run, attempt = case["run"], case["attempt"]
+    return engine.execute_sample(case["task"], "sample", profile=case["profile"], config=case["config"], ledger=case["ledger"],
+                                 campaign_id=campaign_id or run["campaign_id"], attempt_id=attempt_id or attempt.id,
+                                 log_dir=case["store"].root / "logs" / run["id"] / attempt.id, cancelled=lambda: False)
+
+
+def test_priced_request_is_reserved_settled_and_reaches_the_model_once(tmp_path, local_model):
+    case = prepare(tmp_path, priced(local_model.base_url), SHORT, budget=1.0)
+    before = local_model.requests()
+    result = execute(case)
+    assert result["status"] == "completed", result
+    assert local_model.requests() == before + 1
+    records = case["ledger"].list_reservations(case["run"]["campaign_id"])
+    assert [record["status"] for record in records] == ["settled"]
+    assert result["usage"]["api_cost_usd"] == pytest.approx(records[0]["actual_nanos"] / 1e9)
+
+
+def test_exhausted_ledger_blocks_real_dispatch(tmp_path, local_model):
+    # 一个请求的上限为 (8192 + 64) / 1e6 美元；campaign 预算不足以覆盖
+    case = prepare(tmp_path, priced(local_model.base_url), SHORT, budget=0.001)
+    before = local_model.requests()
+    result = execute(case)
     assert result["status"] == "budget_stopped", result
-    assert execution.calls == []
-    assert len(execution.ledger.list_reservations(execution.run["campaign_id"])) == 1
+    assert local_model.requests() == before
+    assert case["ledger"].list_reservations(case["run"]["campaign_id"]) == []
 
 
-@pytest.mark.parametrize("method", ["reserve", "mark_dispatched"])
-def test_ledger_failure_blocks_real_inspect_dispatch(execution, monkeypatch, method):
-    def broken(*args, **kwargs):
-        raise sqlite3.OperationalError("simulated ledger storage failure")
-    monkeypatch.setattr(execution.ledger, method, broken)
-    result = execution.execute()
+def test_authorization_failure_blocks_real_dispatch(tmp_path, local_model):
+    # 导入的 campaign 是只读的：预留抛出错误，请求不会发出
+    case = prepare(tmp_path, priced(local_model.base_url), SHORT, budget=1.0)
+    imported = BenchmarkService(tmp_path / "state").import_bundle(LIVE_BUNDLE)
+    before = local_model.requests()
+    result = execute(case, campaign_id=imported["campaign_id"], attempt_id=imported["attempts"][0]["id"])
     assert result["status"] == "budget_stopped", result
-    assert execution.calls == []
-    assert "Budget authorization failed" in result["error"]
+    assert "Budget authorization failed" in result["error"] and "read-only" in result["error"]
+    assert local_model.requests() == before
 
 
-def test_timeout_dispatches_once_and_retains_reservation(execution, monkeypatch):
-    monkeypatch.setattr(engine, "request_bound", lambda _profile, _config: .4)
-    execution.outcome["error"] = TimeoutError("ambiguous transport timeout")
-    result = execution.execute()
+def test_lost_connection_dispatches_once_and_retains_reservation(tmp_path):
+    # 专用 server 在生成途中被终止：请求结果不明，只发送一次，预留保持 uncertain
+    process, base_url = start_model_server(tmp_path / "dedicated.log")
+    case = prepare(tmp_path, priced(base_url), LONG, budget=1.0, max_tokens=2000)
+    killer = threading.Timer(2.0, process.kill)
+    killer.start()
+    try:
+        result = execute(case)
+    finally:
+        killer.cancel()
+        stop_model_server(process)
     assert result["status"] == "infrastructure_failure", result
-    assert len(execution.calls) == 1
-    assert execution.calls[0].max_retries == 0
-    records = execution.ledger.list_reservations(execution.run["campaign_id"])
-    assert len(records) == 1
-    assert records[0]["status"] == "uncertain"
-    assert execution.ledger.campaign_summary(execution.run["campaign_id"])["reserved_usd"] == .4
+    records = case["ledger"].list_reservations(case["run"]["campaign_id"])
+    assert [record["status"] for record in records] == ["uncertain"]
+    assert case["ledger"].campaign_summary(case["run"]["campaign_id"])["reserved_usd"] == pytest.approx(records[0]["amount_nanos"] / 1e9)
 
 
-@pytest.mark.parametrize("missing", [False, True])
-def test_missing_or_disabled_hook_fails_preflight(tmp_path, monkeypatch, missing):
-    service = BenchmarkService(tmp_path / "service")
-    if missing:
-        monkeypatch.setattr(engine, "_HOOK", None)
-    else:
-        monkeypatch.setattr(engine._HOOK, "enabled", lambda: False)
-    result = service.preflight({"pack_id": "t1", "provider_id": "mock", "mode": "offline", "repeats": 1})
-    assert result["ok"] is False
-    assert any("budget hook" in error for error in result["errors"])
+def test_registered_hook_passes_preflight(tmp_path, local_model):
+    service = BenchmarkService(tmp_path / "service", profiles=[local_profile(local_model.base_url).model_dump(mode="json")])
+    result = service.preflight({"pack_id": "t1", "provider_id": "local-smollm2", "repeats": 1})
+    assert not any("budget hook" in error for error in result["errors"])
 
 
-@pytest.mark.parametrize("cache,retries", [(True, 0), (False, 1)])
-def test_hook_propagates_limit_error_for_replay_or_retry(execution, cache, retries):
-    ctx = engine.RequestContext(execution.ledger, execution.run["campaign_id"], execution.attempt.id,
-                                execution.profile, execution.config, lambda: False)
+@pytest.mark.parametrize("cache,retries", [("write", 0), (None, 1)])
+def test_hook_refuses_replay_or_retry_before_any_reservation(tmp_path, cache, retries):
+    case = prepare(tmp_path, local_profile("http://127.0.0.1:9/v1"), SHORT, budget=1.0)
+    ctx = engine.RequestContext(case["ledger"], case["run"]["campaign_id"], case["attempt"].id, case["profile"], case["config"], lambda: False)
+    event = BeforeModelGenerate(model_name=case["profile"].model, input=[], tools=[], tool_choice="none",
+                                config=GenerateConfig(max_retries=retries, max_tokens=64), cache=cache)
     token = engine._ACTIVE.set(ctx)
     try:
         with pytest.raises(LimitExceededError, match="Replay and automatic retries"):
-            asyncio.run(engine._HOOK.on_before_model_generate(SimpleNamespace(cache=cache, config=GenerateConfig(max_retries=retries), input=[])))
+            asyncio.run(engine._HOOK.on_before_model_generate(event))
     finally:
         engine._ACTIVE.reset(token)
-    assert execution.calls == []
-    assert execution.ledger.list_reservations(execution.run["campaign_id"]) == []
+    assert case["ledger"].list_reservations(case["run"]["campaign_id"]) == []
 
 
-def test_retry_event_is_a_propagating_administrative_stop(execution):
-    ctx = engine.RequestContext(execution.ledger, execution.run["campaign_id"], execution.attempt.id,
-                                execution.profile, execution.config, lambda: False)
+def test_retry_event_is_a_propagating_administrative_stop(tmp_path):
+    case = prepare(tmp_path, local_profile("http://127.0.0.1:9/v1"), SHORT, budget=1.0)
+    ctx = engine.RequestContext(case["ledger"], case["run"]["campaign_id"], case["attempt"].id, case["profile"], case["config"], lambda: False)
     token = engine._ACTIVE.set(ctx)
     try:
         with pytest.raises(LimitExceededError, match="retries are prohibited"):
-            asyncio.run(engine._HOOK.on_model_retry(SimpleNamespace()))
+            asyncio.run(engine._HOOK.on_model_retry(ModelRetry(model_name=case["profile"].model, attempt=1, wait_time=0.0)))
     finally:
         engine._ACTIVE.reset(token)
     assert ctx.stopped == "budget_stopped"

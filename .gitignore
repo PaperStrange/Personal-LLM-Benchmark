@@ -19,3 +19,5 @@ test-results/
 .bench-archive/
 # 本地中间结果目录（TMPDIR 指向这里，替代 /tmp）
 .scratch/
+# 测试用的本地模型（scripts/fetch_test_model.py 下载）
+.models/

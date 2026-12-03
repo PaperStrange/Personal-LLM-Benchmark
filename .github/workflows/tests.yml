@@ -10,9 +10,10 @@ permissions:
 jobs:
   evaluator:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       LLM_BENCH_REQUIRE_BROWSER: "1"
+      LLM_BENCH_REQUIRE_LOCAL_MODEL: "1"
       HF_HUB_OFFLINE: "1"
       HF_DATASETS_OFFLINE: "1"
     steps:
@@ -23,38 +24,68 @@ jobs:
           enable-cache: true
       - name: Install locked Python 3.12 environment
         run: uv sync --locked --python 3.12 --group dev
+      - name: Cache the local test model
+        uses: actions/cache@v4
+        with:
+          path: .models
+          key: test-model-smollm2-135m-instruct-q4_k_m-2e8040ceae7815ab
+      - name: Fetch and verify the local test model
+        env:
+          HF_HUB_OFFLINE: "0"
+        run: uv run python scripts/fetch_test_model.py
       - name: Prepare headless Chromium
         run: uv run playwright install --with-deps chromium
       - name: Prepare the restricted Docker verifier
         run: uv run llm-bench --data-dir "$RUNNER_TEMP/llm-bench-verifier" prepare t2 --verifier
-      - name: Portable evaluator, provider contracts, browser and Docker acceptance
+      - name: Evaluator, local model lifecycle, browser and Docker acceptance
         env:
           LLM_BENCH_DOCKER_TESTS: "1"
         run: uv run pytest tests -q
+      - name: Pinned dataset preparation and offline restore (network)
+        env:
+          HF_HUB_OFFLINE: "0"
+          HF_DATASETS_OFFLINE: "0"
+          LLM_BENCH_NETWORK_TESTS: "1"
+        run: uv run pytest tests/test_platform_packs.py -q -k offline_factory
       - name: Build distributable
         run: uv build
       - name: Install wheel and run outside the checkout
         shell: bash
         run: |
+          uv run python -m llama_cpp.server --model .models/SmolLM2-135M-Instruct-Q4_K_M.gguf --model_alias smollm2-135m-instruct \
+            --n_ctx 8192 --n_threads 2 --logits_all False --host 127.0.0.1 --port 8089 > "$RUNNER_TEMP/model-server.log" 2>&1 &
+          for attempt in $(seq 1 120); do curl -sf http://127.0.0.1:8089/v1/models > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8089/v1/models > /dev/null
           uv venv "$RUNNER_TEMP/llm-bench-wheel"
           uv pip install --python "$RUNNER_TEMP/llm-bench-wheel/bin/python" dist/*.whl
           mkdir -p "$RUNNER_TEMP/llm-bench-outside"
           cd "$RUNNER_TEMP/llm-bench-outside"
           "$RUNNER_TEMP/llm-bench-wheel/bin/llm-bench" --help
-          "$RUNNER_TEMP/llm-bench-wheel/bin/python" - <<'PY'
+          "$RUNNER_TEMP/llm-bench-wheel/bin/python" - "$GITHUB_WORKSPACE" <<'PY'
+          import json
+          import sys
           from importlib.resources import files
-          from llm_workflow_eval.platform.contracts import RunConfig
+          from pathlib import Path
           from llm_workflow_eval.platform.service import BenchmarkService
           from llm_workflow_eval.platform.web import create_app
-          service = BenchmarkService("./runs")
-          packs = service.list_packs()
-          assert packs, "installed task assets must be available"
+          checkout = Path(sys.argv[1])
+          profile = {"id": "local-smollm2", "model": "llama-cpp-python/smollm2-135m-instruct", "kind": "local",
+                     "base_url": "http://127.0.0.1:8089/v1", "offline": True, "max_input_tokens": 8192,
+                     "metadata": {"temperature": 0, "seed": 0}}
+          service = BenchmarkService("./runs", profiles=[profile])
+          assert service.list_packs(), "installed task assets must be available"
           assert create_app(service=service)
-          run = service.start(RunConfig(pack_id="t1", provider_id="mock", repeats=1, max_tokens=16384, timeout_seconds=1800), background=False)
-          saved = service.get_run(run["id"])
-          assert saved["status"] == "completed", saved
-          assert saved["config"]["evidence_class"] == "simulation"
-          assert len(saved["attempts"]) == 1, saved
           assert files("llm_workflow_eval.platform").joinpath("templates", "index.html").is_file()
-          print("Installed CLI, application, assets, and simulated Inspect execution work outside the checkout.")
+          service.prepare(manifest=checkout / "tests/assets/local-model-check/manifest.json")
+          run = service.start({"pack_id": "local-model-check", "provider_id": "local-smollm2", "repeats": 1,
+                               "max_tokens": 256, "timeout_seconds": 120, "budget_usd": 0}, background=False)
+          assert run["status"] == "completed", run
+          assert run["config"]["evidence_class"] == "real"
+          assert [attempt["status"] for attempt in run["attempts"]] == ["completed"], run["attempts"]
+          bundle = checkout / "results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json"
+          imported = service.import_bundle(bundle)
+          assert imported["read_only"] and imported["status"] == "completed"
+          exported = json.loads(Path(service.export_bundle(imported["id"], Path("exported.json"))).read_text())
+          assert exported["records"] == json.loads(bundle.read_text())["records"]
+          print("Installed CLI, application and assets work outside the checkout; a local model run completed and the live bundle round-trips.")
           PY

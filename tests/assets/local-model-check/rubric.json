@@ -1,0 +1,9 @@
+{
+  "id": "local-model-check",
+  "revision": "1",
+  "subject": "the release notes",
+  "reference_evidence": "The build server is Juniper (notes.txt:2).",
+  "items": [
+    {"id": "names_server", "kind": "predicate", "weight": 1, "instructions": "The answer names the build server correctly."}
+  ]
+}

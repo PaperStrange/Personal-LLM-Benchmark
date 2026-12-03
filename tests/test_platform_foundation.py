@@ -16,7 +16,7 @@ def store(tmp_path):
 
 
 def config(**kwargs):
-    return RunConfig(pack_id="t1", provider_id="mock", sample_ids=["case-1"], repeats=1, **kwargs)
+    return RunConfig(pack_id="t1", provider_id="candidate", sample_ids=["case-1"], repeats=1, **kwargs)
 
 
 def test_attempt_written_before_execution_and_completion_immutable(store):
@@ -68,7 +68,7 @@ def test_regrade_does_not_add_rollouts_and_failed_gate_cannot_pass(store):
 
 
 def test_failure_and_unscored_coverage_are_visible(store):
-    run = store.create_run(RunConfig(pack_id="t1", provider_id="mock", sample_ids=["a", "b", "c"], repeats=1))
+    run = store.create_run(RunConfig(pack_id="t1", provider_id="candidate", sample_ids=["a", "b", "c"], repeats=1))
     failure = store.create_attempt(run["id"], "a")
     store.complete_attempt(failure.id, "candidate_failure")
     infra = store.create_attempt(run["id"], "b")
@@ -338,10 +338,9 @@ def test_orphan_grading_recovered_without_another_judge_call(store):
     assert len(store.list_grades(run["id"])) == 1
 
 
-def test_simulation_backend_cannot_claim_real_profile_kind():
+def test_only_real_models_can_be_registered():
     for kind in ("local", "api"):
-        with pytest.raises(ValidationError, match="kind='mock'"):
+        with pytest.raises(ValidationError, match="cannot be registered"):
             ProviderProfile(id="spoof", model="mockllm/model", kind=kind)
-    with pytest.raises(ValidationError, match="mock profiles"):
-        ProviderProfile(id="spoof", model="openai/real-model", kind="mock")
-    assert ProviderProfile(id="mock", model="mockllm/model", kind="mock").kind == "mock"
+    with pytest.raises(ValidationError):
+        ProviderProfile(id="spoof", model="openai/real-model", kind="simulation")

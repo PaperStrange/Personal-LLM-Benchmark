@@ -33,7 +33,7 @@ dependencies = [
 llm-bench = "llm_workflow_eval.platform.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "build>=1,<2", "playwright>=1.50,<2"]
+dev = ["pytest>=8,<10", "build>=1,<2", "playwright>=1.50,<2", "llama-cpp-python[server]==0.3.38"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

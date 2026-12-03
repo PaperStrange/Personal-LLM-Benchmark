@@ -18,7 +18,7 @@ On the computer running the application, open `http://127.0.0.1:8765`:
 | `/new` | Task/provider selection, limits, readiness checks and Start |
 | `/runs/{id}` | Saved progress, metrics, attempts, budget, actions and Inspect viewer link |
 
-For a no-cost walkthrough, select the T1 pack, candidate profile `mock`, prepared offline mode, one repeat and deterministic gates only. Run **Check readiness**, then **Start run**. The saved result is labeled simulation. The canned answer can fail the deterministic gates while the evaluation itself completes; it does not measure model capability. No API credential or downloaded model is needed for this walkthrough.
+For a no-cost walkthrough, use **Import bundle** on `/` with `results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json`: a read-only archive of one real `gpt-6-luna` T1 attempt, with its gate result, ledger and Inspect log. To launch a run without API cost, register the local test model described in the README and select the `local-model-check` pack with 256 output tokens; a 135M model exercises the application, not model capability.
 
 The server process is temporary. Saved state in `.bench-data/` remains after shutdown and is reused by the same launch command. SQLite state, Inspect logs, prepared assets and local profiles stay in this ignored data directory; starting the preview does not publish them to the Git remote. Use the run screen's export action to save a portable evidence bundle.
 

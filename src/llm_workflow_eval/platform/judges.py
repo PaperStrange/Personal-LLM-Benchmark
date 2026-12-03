@@ -208,9 +208,11 @@ def parse_structured_answer(response: dict, question: dict) -> float:
 
 
 def _chat_usage(response: dict) -> dict:
+    # 未报告 cache 明细的 server（如 llama-cpp-python 的 prompt_tokens_details: null）按没有 cache token 计价，
+    # 全部输入按输入价格计算，与 candidate 路径对缺失 cache 计数的处理相同
     usage = response.get("usage") or {}
     return {**usage, "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
-            "input_tokens_details": usage.get("prompt_tokens_details")}
+            "input_tokens_details": usage.get("prompt_tokens_details") or {}}
 
 
 def price_source(profile: Any) -> dict:
@@ -225,11 +227,8 @@ def price_source(profile: Any) -> dict:
 
 
 def cost_basis(profile: Any) -> str:
-    if profile.kind == "mock":
-        return "simulation; no charge"
     if profile.kind == "local":
-        priced = profile.input_price_per_million is not None or profile.output_price_per_million is not None
-        return "registered local pricing" if priced else "local API charge; compute unmeasured"
+        return "registered local pricing" if profile.paid else "local API charge; compute unmeasured"
     source = price_source(profile)
     return f"registered pricing: {source['tier']}, retrieved {source['retrieved_on']}"
 
@@ -348,10 +347,6 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
     if not gate.get("passed"):
         return JudgeResult(**header, status="unavailable", deterministic_pass=False, error="Deterministic gates failed; judge was not called",
                            metadata={"adapter_revision": JUDGE_ADAPTER_REVISION}, **identity)
-    if profile.kind == "mock":
-        return JudgeResult(**header, status="unavailable", deterministic_pass=True,
-                           error="The simulation profile has no subjective judge; no provider was called",
-                           metadata={"adapter": "none", "simulation": True, "adapter_revision": JUDGE_ADAPTER_REVISION}, **identity)
     validate_judge_profile(profile)
     validate_judge_rubric(rubric)
     adapter = profile.metadata.get("adapter", "structured")

@@ -42,9 +42,7 @@ def nanos_to_usd(value: int) -> float:
 
 def quote_cost(profile: ProviderProfile, input_tokens: int | None = None, output_tokens: int | None = None) -> float:
     """Reserve the provider's maximum billable input/output, never a prompt guess."""
-    if profile.kind == "mock":
-        return 0.0
-    if profile.kind == "local" and profile.input_price_per_million is None and profile.output_price_per_million is None:
+    if not profile.paid:
         # No API charge is declared for this local profile. Compute cost remains unmeasured.
         return 0.0
     if profile.input_price_per_million is None or profile.output_price_per_million is None:

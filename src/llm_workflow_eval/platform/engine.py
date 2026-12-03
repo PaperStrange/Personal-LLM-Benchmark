@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from inspect_ai import eval_async
 from inspect_ai.hooks import Hooks, hooks
-from inspect_ai.model import GenerateConfig, ModelOutput, ModelUsage, get_model
+from inspect_ai.model import GenerateConfig, get_model
 from inspect_ai.util import LimitExceededError
 
 from .contracts import ProviderProfile, RunConfig
@@ -55,9 +55,7 @@ def _stop(ctx: RequestContext, message: str, kind: str = "budget_stopped") -> No
 
 def request_bound(profile: ProviderProfile, config: RunConfig) -> float:
     """A registered profile must explicitly attest bounded paid semantics."""
-    if profile.kind == "mock" and not profile.model.startswith("mockllm/"):
-        raise ValueError("Simulation profiles must use Inspect mockllm models")
-    if profile.kind == "mock" or (profile.kind == "local" and profile.input_price_per_million is None and profile.output_price_per_million is None):
+    if not profile.paid:
         return 0.0
     if profile.input_price_per_million is None or profile.output_price_per_million is None:
         raise ValueError("paid profiles require known input and output pricing")
@@ -142,7 +140,7 @@ class CampaignBudgetHook(Hooks):
                 _stop(ctx, "Provider usage arrived without a reservation")
             usage = data.usage.model_dump(mode="json")
             ctx.usage.setdefault("provider_usage", []).append(usage)
-            if ctx.profile.kind == "mock" or (ctx.profile.kind == "local" and ctx.profile.input_price_per_million is None and ctx.profile.output_price_per_million is None):
+            if not ctx.profile.paid:
                 cost = 0.0
             else:
                 # Inspect ModelUsage.input_tokens explicitly EXCLUDES cached
@@ -182,20 +180,13 @@ def require_budget_hook() -> None:
 
 async def _evaluate(task: Any, sample_id: Any, profile: ProviderProfile, config: RunConfig,
                     log_dir: Path, ctx: RequestContext) -> list[Any]:
-    kwargs: dict[str, Any] = {}
-    if profile.kind == "mock":
-        async def simulated_output(*_args):
-            await asyncio.sleep(float(profile.metadata.get("mock_delay_seconds", 0)))
-            output = ModelOutput.from_content(model=profile.model, content=profile.metadata.get("mock_output", "Simulation output without benchmark quality claims."))
-            input_count = len(str(_args[0]).encode())
-            output.usage = ModelUsage(input_tokens=input_count, output_tokens=len(output.completion.encode()), total_tokens=input_count + len(output.completion.encode()))
-            return output
-        kwargs["custom_outputs"] = simulated_output
+    # profile 可以声明 temperature 与 seed（例如本地模型的确定性生成）；未声明时使用 provider 默认值
     model = get_model(profile.model, base_url=profile.base_url,
                       api_key=os.environ.get(profile.api_key_env) if profile.api_key_env else None,
                       config=GenerateConfig(max_tokens=config.max_tokens, max_retries=0, max_connections=1,
-                                            timeout=math.ceil(config.timeout_seconds), cache=False),
-                      memoize=False, **kwargs)
+                                            timeout=math.ceil(config.timeout_seconds), cache=False,
+                                            temperature=profile.metadata.get("temperature"), seed=profile.metadata.get("seed")),
+                      memoize=False)
     token = _ACTIVE.set(ctx)
     try:
         future = asyncio.create_task(eval_async(task, model=model, sample_id=[sample_id], epochs=1,

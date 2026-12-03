@@ -45,8 +45,6 @@ class BenchmarkService:
         if isinstance(profiles, dict):
             profiles = list(profiles.values())
         self.profiles = {profile.id: profile for profile in (ProviderProfile.model_validate(p) for p in profiles)}
-        self.profiles.setdefault("mock", ProviderProfile(id="mock", model="mockllm/model", kind="mock", offline=True,
-            metadata={"description": "Simulation for application smoke tests; not benchmark evidence"}))
         self.profiles.setdefault("ollama", ProviderProfile(id="ollama", model="ollama/llama3.2", kind="local",
             base_url="http://127.0.0.1:11434/v1", offline=True))
         # A second browser/CLI process must never mark a live worker interrupted.
@@ -161,7 +159,7 @@ class BenchmarkService:
         # cohort identity when an administrator updates a registered profile.
         data.update(pack_id=pack.id, task_revision=pack.revision, fixture_digest=pack.fixture_digest,
             rubric_id=pack.rubric_id, rubric_revision=pack.rubric_revision,
-            evidence_class="simulation" if provider.kind == "mock" or provider.model.startswith("mockllm/") else "real",
+            evidence_class="real",
             provider_config={"candidate": provider.model_dump(mode="json"),
                              "judge": judge.model_dump(mode="json") if judge else None,
                              "pack": pack.model_dump(mode="json"),
@@ -214,8 +212,6 @@ class BenchmarkService:
             result = preflight(config, self.data_dir)
             errors.extend(result.get("errors", []))
             warnings.extend(result.get("warnings", []))
-            if candidate.kind == "mock":
-                warnings.append("This run is simulation evidence and cannot establish model quality")
             if not config.judge_profile_id and pack.kind == "t1":
                 warnings.append("Deterministic checks only; subjective quality remains unavailable")
             return {"ok": not errors, "errors": errors, "warnings": warnings, "config": config.model_dump(mode="json")}

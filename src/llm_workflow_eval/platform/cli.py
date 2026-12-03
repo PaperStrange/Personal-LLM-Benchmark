@@ -17,7 +17,7 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--verifier", action="store_true", help="Build the restricted T2 verifier image")
     run = commands.add_parser("run", help="Execute a registered pack")
     run.add_argument("--pack", default="t1")
-    run.add_argument("--provider", default="mock")
+    run.add_argument("--provider", help="Registered candidate profile ID (required unless --config is given)")
     run.add_argument("--judge")
     run.add_argument("--mode", choices=["online", "offline"], default="online")
     run.add_argument("--sample-id", action="append", default=[])

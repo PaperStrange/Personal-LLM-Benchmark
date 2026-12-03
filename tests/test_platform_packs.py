@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,7 +40,7 @@ def test_sections_must_be_headings_and_oversized_not_truncated():
 
 
 def test_t1_candidate_only_receives_manifest_sources(tmp_path):
-    task = build_task(RunConfig(pack_id="t1", provider_id="mock"), data_dir=tmp_path)
+    task = build_task(RunConfig(pack_id="t1", provider_id="candidate"), data_dir=tmp_path)
     prompt = task.dataset[0].input
     assert "HIDDEN ANSWER KEY" not in prompt
     assert "SOURCE DEBT-INVENTORY.md" not in prompt
@@ -54,7 +57,7 @@ def test_frozen_smoke_sizes_and_revisions():
 
 
 def test_missing_offline_assets_fail_before_calls(tmp_path):
-    config = RunConfig(pack_id="gsm8k", provider_id="mock", mode="offline")
+    config = RunConfig(pack_id="gsm8k", provider_id="candidate", mode="offline")
     result = preflight(config, tmp_path)
     assert not result["ok"]
     assert "not prepared" in result["errors"][0]
@@ -80,7 +83,7 @@ def test_custom_manifest_registered_snapshotted_and_loaded(tmp_path):
     assert "custom-pack" in [item.id for item in list_packs(data)]
     assert gate_for_pack("## Review\ndifferent.py:1", pack.id, data)["passed"]
     assert load_rubric(pack.id, data_dir=data)["id"] == "custom-rubric"
-    task = build_task(RunConfig(pack_id=pack.id, provider_id="mock"), data_dir=data)
+    task = build_task(RunConfig(pack_id=pack.id, provider_id="candidate"), data_dir=data)
     assert "different.py" in task.dataset[0].input
     assert "billing.py" not in task.dataset[0].input
     (manifest.parent / "different.py").write_text("changed original")
@@ -106,26 +109,45 @@ def test_custom_manifest_rejects_traversal_and_python(tmp_path):
         register_pack(path, tmp_path / "data")
 
 
-def test_offline_factory_loader_requires_exact_prepared_request(tmp_path, monkeypatch):
+OFFLINE_RESTORE = """
+import json
+import sys
+from pathlib import Path
+
+import datasets
+
+from llm_workflow_eval.platform.preparation import academic_cache
+
+# 离线恢复：只能读取准备阶段保存的固定快照；其他请求被拒绝
+data_dir, request = Path(sys.argv[1]), json.loads(sys.argv[2])
+outcome = {}
+with academic_cache(data_dir, offline=True):
+    outcome["rows"] = len(datasets.load_dataset(**request))
+    for name, changed in (("other_split", {"split": "train"}), ("unpinned", {"revision": "main"})):
+        try:
+            datasets.load_dataset(**{**request, **changed})
+        except ValueError as exc:
+            outcome[name] = str(exc)
+print(json.dumps(outcome))
+"""
+
+
+@pytest.mark.skipif(os.environ.get("LLM_BENCH_NETWORK_TESTS") != "1",
+                    reason="network: set LLM_BENCH_NETWORK_TESTS=1 to download the pinned GSM8K test split from Hugging Face")
+def test_offline_factory_loader_requires_exact_prepared_request(tmp_path):
     import datasets
-    import socket
     from llm_workflow_eval.platform.preparation import academic_cache
     from llm_workflow_eval.platform.packs import ACADEMIC_REVISIONS
-    calls = []
-    def original(**kwargs):
-        calls.append(kwargs)
-        return datasets.Dataset.from_dict({"question": ["test"], "answer": ["#### 1"]})
-    monkeypatch.setattr(datasets, "load_dataset", original)
     request = {"path": "openai/gsm8k", "data_dir": "main", "split": "test", "revision": ACADEMIC_REVISIONS["gsm8k"], "trust_remote_code": False}
     with academic_cache(tmp_path, offline=False):
-        datasets.load_dataset(**request)
-    def forbidden(*args, **kwargs): raise AssertionError("External network forbidden")
-    monkeypatch.setattr(socket.socket, "connect", forbidden)
-    with academic_cache(tmp_path, offline=True):
-        restored = datasets.load_dataset(**request)
-        assert restored[0]["question"] == "test"
-        with pytest.raises(ValueError, match="missing"):
-            datasets.load_dataset(**{**request, "split": "train"})
-        with pytest.raises(ValueError, match="pinned"):
-            datasets.load_dataset(**{**request, "revision": "main"})
-    assert len(calls) == 1
+        prepared = datasets.load_dataset(**request)
+    # 恢复在独立进程中进行，代理指向关闭的端口：任何网络请求都会失败
+    script = tmp_path / "offline_restore.py"
+    script.write_text(OFFLINE_RESTORE)
+    blocked = {**os.environ, "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "NO_PROXY": ""}
+    completed = subprocess.run([sys.executable, str(script), str(tmp_path), json.dumps(request)], env=blocked,
+                               capture_output=True, text=True, timeout=300, check=True)
+    outcome = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert outcome["rows"] == len(prepared) == 1319
+    assert "missing" in outcome["other_split"]
+    assert "pinned" in outcome["unpinned"]

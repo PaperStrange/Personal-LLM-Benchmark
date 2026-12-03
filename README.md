@@ -17,14 +17,13 @@ Open `http://127.0.0.1:8765`. The Inspect viewer also starts on loopback port 87
 
 See [browser preview](docs/browser-preview.md) for the walkthrough, stopping/restarting the app, and opening it in shared Chrome on a Cloud computer.
 
-For a no-cost application smoke run:
+For a no-cost walkthrough, import the committed live T1 run and open it in the browser:
 
 ```bash
-uv run llm-bench --data-dir .bench-data run \
-  --pack t1 --provider mock --mode offline --repeats 1
+uv run llm-bench --data-dir .bench-data import results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json
 ```
 
-`mock` produces **simulation** evidence, not model-quality measurements. Its canned answer may fail deterministic gates; that is an observed result, not an application failure. T1 defaults to three repeats and academic packs to one.
+The imported run is a read-only archive of a real `gpt-6-luna` attempt with its gate result, ledger and Inspect log. To execute a run at no API cost, start the local test model (`uv run python scripts/fetch_test_model.py`, then `uv run python -m llama_cpp.server --model .models/SmolLM2-135M-Instruct-Q4_K_M.gguf --model_alias smollm2-135m-instruct --n_ctx 8192 --logits_all False --port 8089`), register it as a local profile with model `llama-cpp-python/smollm2-135m-instruct` and base URL `http://127.0.0.1:8089/v1`, and run the small pack in `tests/assets/local-model-check/`. A 135M model measures the application, not model capability. T1 defaults to three repeats and academic packs to one.
 
 ## Providers and judges
 
@@ -118,11 +117,14 @@ The patch is applied and executed only inside a non-root, network-disabled, reso
 ## Validation and interpretation
 
 ```bash
+uv run python scripts/fetch_test_model.py
 uv run pytest tests -q
 uv build
 ```
 
-CI includes portable evaluator tests, provider contracts, real Chromium launch-to-result, and a wheel installed outside the checkout. See [release validation](docs/release-validation.md) for actual checks and environmental limits. Mock tests establish software behavior; live APIs, a provisioned local model and Docker must be exercised independently before claiming those integrations verified.
+No test uses a mock, fake or monkeypatch. Pure functions are tested on recorded provider data from `results/`. Engine, service, judge and browser lifecycle tests run against a real local model: `tests/conftest.py` starts `llama-cpp-python`'s server with SmolLM2-135M-Instruct (Q4_K_M, pinned by Hugging Face revision and SHA-256 in `scripts/fetch_test_model.py`); without the downloaded model those tests skip, and `LLM_BENCH_REQUIRE_LOCAL_MODEL=1` makes that a failure. OpenAI live tests (`LLM_BENCH_LIVE_OPENAI=1` with `LLM_BENCH_SPEND_LEDGER`), Docker verifier tests (`LLM_BENCH_DOCKER_TESTS=1`) and the dataset download test (`LLM_BENCH_NETWORK_TESTS=1`) skip without their environment.
+
+CI fetches the model, runs the suite with the local model, Chromium and Docker required, runs the dataset download test, and installs the wheel outside the checkout, where it runs a local-model evaluation and round-trips the committed live bundle. See [release validation](docs/release-validation.md) for the checks run and their evidence.
 
 The fixture is synthetic and public; no contamination guarantee is made. Three T1 repeats and academic smoke subsets do not establish reliability, superiority or an overall ranking. See [methodology](docs/methodology.md), [implementation plan](docs/plans/inspect-benchmark-platform.md) and [backlog](docs/backlog.md).
 

@@ -33,6 +33,12 @@ An actual service run with both `socket.socket.connect` and `socket.create_conne
 
 These limits prevent a claim that every live release acceptance criterion is met. The implementation and automated software checks are delivered; live qualification requires the corresponding model/provider/container environment.
 
+## Mock-free test suite — 2026-12-03
+
+The `mock` profile kind and the simulated Inspect outputs are removed; a profile naming Inspect's `mockllm` provider is refused. The platform's tests use no mock, fake or monkeypatch. Pure functions run on recorded provider responses and usage from `results/`; engine, service, judge and browser lifecycle tests run against SmolLM2-135M-Instruct served by `llama-cpp-python` 0.3.38 (`scripts/fetch_test_model.py`, `tests/conftest.py`). Real conditions replace the former fakes: truncation at 8 output tokens, a server killed mid-request or after the first rollout and restarted on the same port, a read-only imported campaign, a closed iteration allocation, a priced local judge whose bound exceeds the campaign budget, and a long generation that holds the server while a background regrade waits. The three Chromium flows (launch to saved result, cancel-restart-resume, a truncated answer shown as `candidate_failure`) run against the same model.
+
+Result in this workspace with Chromium and the local model required: **271 passed, 11 skipped**. The skipped tests are five Docker verifier tests (no Docker daemon here; CI runs them), three OpenAI live tests and two tests that need the Qwen2.5-7B judge server (all five passed in this workspace on 2026-12-03 with their environment, see below), and the dataset download test, which passed here with `LLM_BENCH_NETWORK_TESTS=1`. The earlier sections of this document describe the 2026-12-02 release, whose checks used the simulation provider.
+
 ## Live checks of the live evaluation iteration
 
 Real provider calls made while delivering the [live evaluation plan](plans/live-evaluation-campaign.md); each row names its evidence. Spend is settled in the application ledger unless stated otherwise.

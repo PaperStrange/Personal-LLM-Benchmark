@@ -230,6 +230,22 @@ def _bounded_run(command: list[str], timeout: int) -> tuple[int, str, str]:
         process.stderr.close()
 
 
+def interpret_completion(code: int, stdout: str, stderr: str, **base: Any) -> VerificationResult:
+    # 容器退出码与 stdout 只有在可信测试运行器的完整格式下才算完成；其他输出都是 infrastructure failure，不计分
+    if code not in (0, 1):
+        return VerificationResult("infrastructure_failure", None, stdout=stdout, stderr=stderr, error="Docker verifier did not complete normally", **base)
+    try:
+        evidence = json.loads(stdout)
+        expected_status = "passed" if code == 0 else "failed"
+        if evidence["status"] != expected_status or not isinstance(evidence["checks"], dict):
+            raise ValueError("Invalid result")
+        if code == 0 and evidence["checks"] != {"patch_applies": True, "trusted_contract": True}:
+            raise ValueError("Missing trusted checks")
+    except (ValueError, KeyError, TypeError):
+        return VerificationResult("infrastructure_failure", None, stdout=stdout, stderr=stderr, error="Verifier returned invalid completion evidence", **base)
+    return VerificationResult(expected_status, 1.0 if code == 0 else 0.0, checks=evidence["checks"], stdout=stdout, stderr=stderr, error=evidence.get("error"), **base)
+
+
 def verify_submission(submission_path: str | Path, fixture_path: str | Path | None = None, image: str = DEFAULT_IMAGE, timeout_seconds: int = 60) -> VerificationResult:
     """Validate provenance, then apply and test the patch only in Docker."""
     if not 1 <= timeout_seconds <= 300:
@@ -257,18 +273,7 @@ def verify_submission(submission_path: str | Path, fixture_path: str | Path | No
             image_id = inspect_verifier_image(image, config=config)
             command = docker_command(inputs, image_id, name, config, timeout_seconds)
             code, stdout, stderr = _bounded_run(command, timeout_seconds)
-            if code not in (0, 1):
-                return VerificationResult("infrastructure_failure", None, stdout=stdout, stderr=stderr, image_id=image_id, error="Docker verifier did not complete normally", **base)
-            try:
-                evidence = json.loads(stdout)
-                expected_status = "passed" if code == 0 else "failed"
-                if evidence["status"] != expected_status or not isinstance(evidence["checks"], dict):
-                    raise ValueError("Invalid result")
-                if code == 0 and evidence["checks"] != {"patch_applies": True, "trusted_contract": True}:
-                    raise ValueError("Missing trusted checks")
-            except (ValueError, KeyError, TypeError) as exc:
-                return VerificationResult("infrastructure_failure", None, stdout=stdout, stderr=stderr, image_id=image_id, error="Verifier returned invalid completion evidence", **base)
-            return VerificationResult(expected_status, 1.0 if code == 0 else 0.0, checks=evidence["checks"], stdout=stdout, stderr=stderr, image_id=image_id, error=evidence.get("error"), **base)
+            return interpret_completion(code, stdout, stderr, image_id=image_id, **base)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, TimeoutError) as exc:
             return VerificationResult("infrastructure_failure", None, image_id=image_id, error=str(exc), **base)
         finally:

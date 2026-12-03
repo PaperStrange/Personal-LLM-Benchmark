@@ -275,10 +275,11 @@ Acceptance: conversion and link tests pass; report numbers on converted open-loo
 
 - **Test rules.** No test uses a mock, fake, monkeypatch, canned SDK or `mockllm`. Pure functions are tested on recorded real data. Paths that need a provider run as live tests gated by `LLM_BENCH_LIVE_OPENAI=1`, each in a campaign whose budget is its row of the Budget table, allocated from the iteration ledger; without the variable they skip with the reason, and `docs/release-validation.md` lists them unverified. Pytest uses `--basetemp` under the gitignored `.scratch/`.
 - **Removal of mocks and fakes.** The `mock` profile kind and its engine and judge branches are removed. Every file listed in F12 is rewritten under the test rules; the canned `mock_typesafe` helper leaves with the v1 evaluator (L-10). The no-cost walkthrough imports `results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json`.
-- **CI.** The existing job keeps the Docker controls; its wheel step imports the committed live bundle outside the checkout and regenerates its report. A `live` job runs the live tests when an `OPENAI_API_KEY` secret exists, with a per-run spend cap (D3). The Docker-plus-key job runs L-8/L-9 live attempts under the same condition.
+- **Local test model** (owner decision, 2026-12-03). Engine, service, judge and browser lifecycle tests run against a real local model in CI rather than only as OpenAI live tests: `llama-cpp-python[server]` is a dev dependency, `scripts/fetch_test_model.py` downloads SmolLM2-135M-Instruct Q4_K_M pinned by Hugging Face revision and SHA-256, and `tests/conftest.py` starts the server for the session. Failures are produced by real means: truncation at a small `max_tokens`, a server killed mid-request or before a rollout, a read-only imported campaign, a closed iteration allocation, and a long generation that keeps the server busy.
+- **CI.** The existing job keeps the Docker controls, fetches and caches the local test model, requires it, and runs the dataset download test in its own step; its wheel step runs a local-model evaluation outside the checkout and round-trips the committed live bundle, and regenerates the bundle's report once the L-4 report engine exists. A `live` job runs the live tests when an `OPENAI_API_KEY` secret exists, with a per-run spend cap (D3). The Docker-plus-key job runs L-8/L-9 live attempts under the same condition.
 - **Release validation.** `docs/release-validation.md` records each live check with its evidence path, spend and date.
 
-Acceptance: CI green on every job that has its prerequisites, with the skipped live tests listed by name; `grep -rn "mockllm\|unittest.mock\|monkeypatch\|SimpleNamespace" src tests` returns nothing.
+Acceptance: CI green on every job that has its prerequisites, with the skipped live tests listed by name; `grep -rn "mockllm\|unittest.mock\|monkeypatch\|SimpleNamespace" src tests` returns only the profile validator that refuses Inspect's `mockllm` provider (`contracts.py`) and its test.
 
 ## Iteration acceptance
 
@@ -303,7 +304,7 @@ Acceptance: CI green on every job that has its prerequisites, with the skipped l
 | D6 | Human labor baselines (performer, hourly rate) and value proxy source | not collected |
 | D7 | Agents hosted-container cost bound, data retention (US residency, no ZDR) | no hosted sessions; sessions deleted after capture |
 | D8 | Docker host with the key for L-8/L-9 live attempts | not available; CI Docker job without key |
-| D9 | Archive the v1 evaluator, legacy drivers and `dashboard/` behind tags | as in L-10 |
+| D9 | Archive the v1 evaluator, legacy drivers and `dashboard/` behind tags | decided 2026-12-03: archive both, as in L-10 |
 | D10 | Repeats: 3 (planning detectable effect ≈ 0.126), or more | 3 |
 | D11 | Scale pack size, author and controls; `gpt-6-astra` outside the scale campaign within the $11 budget, which leaves the E-2 reversal check with one ordered candidate | sizes as in L-6; author unassigned; Astra excluded |
 | D12 | T3 allowlist entry 1 approval; T3 on Claude Code only | proposed entry; Claude Code only |
