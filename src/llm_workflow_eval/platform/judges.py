@@ -54,10 +54,6 @@ def _setting(profile: Any, name: str, low: float, high: float) -> float:
     return float(value)
 
 
-def _paid(profile: Any) -> bool:
-    return profile.kind == "api" or profile.input_price_per_million is not None or profile.output_price_per_million is not None
-
-
 def decisions_questions(rubric: dict) -> list[dict]:
     questions = []
     seen = set()
@@ -254,7 +250,7 @@ def validate_judge_profile(profile: Any) -> None:
             raise ValueError(f"Judge profile {profile.id} requires an integer metadata.seed")
         if profile.metadata.get("response_format") not in ("json_schema", "json_object_schema"):
             raise ValueError(f"Judge profile {profile.id} requires metadata.response_format json_schema or json_object_schema")
-    if _paid(profile):
+    if profile.paid:
         if profile.input_price_per_million is None or profile.output_price_per_million is None:
             raise ValueError("Paid judge profiles require known input and output prices")
         if profile.metadata.get("bounded_request") is not True:
@@ -316,7 +312,7 @@ def _send(profile: Any, ledger: Any, request: Any, *, bound: float, normalize: A
         usage = normalize(raw)
         cost: float | None = 0.0
         error = None
-        if _paid(profile):
+        if profile.paid:
             try:
                 cost = reported_cost(profile, usage)
             except (ValueError, TypeError) as exc:
@@ -372,9 +368,9 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
         sizes = [len(json.dumps(request["messages"]).encode()) for request in requests]
     if max(sizes) + 1024 > profile.max_input_tokens:
         raise ValueError("Judge request exceeds the registered bounded input size; no truncation is permitted")
-    if adapter == "decisions" and _paid(profile):
+    if adapter == "decisions" and profile.paid:
         bound = float(profile.metadata["max_request_cost_usd"])
-    elif _paid(profile):
+    elif profile.paid:
         input_rates = [profile.input_price_per_million]
         for name in ("cached_input_price_per_million", "cache_write_price_per_million"):
             if name in profile.metadata:

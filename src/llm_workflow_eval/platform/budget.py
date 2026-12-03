@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .contracts import ProviderProfile, new_id, utc_now, validate_id
 from .storage import Store
@@ -55,9 +58,160 @@ def quote_cost(profile: ProviderProfile, input_tokens: int | None = None, output
     return nanos_to_usd(usd_to_nanos(amount))
 
 
+ITERATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS iteration (id INTEGER PRIMARY KEY CHECK (id = 1), cap_nanos INTEGER NOT NULL,
+    margin_nanos INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS external_spend (id TEXT PRIMARY KEY, amount_nanos INTEGER NOT NULL, description TEXT NOT NULL,
+    evidence TEXT NOT NULL, recorded_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS allocations (campaign_id TEXT PRIMARY KEY, data_dir TEXT NOT NULL, amount_nanos INTEGER NOT NULL,
+    overrun_nanos INTEGER NOT NULL DEFAULT 0, returned_nanos INTEGER, allocated_at TEXT NOT NULL, closed_at TEXT);
+"""
+
+
+class IterationLedger:
+    # 一次迭代的花费上限：cap、不可分配的 margin、外部花费记录（平台 ledger 之外的 probe）与每个 campaign 的分配
+    # 文件路径来自 LLM_BENCH_SPEND_LEDGER；一个文件可以服务多个 data dir
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        if not self.path.parent.is_dir():
+            raise ValueError(f"Iteration ledger directory does not exist: {self.path.parent}")
+        with self.connection() as conn:
+            conn.executescript(ITERATION_SCHEMA)
+
+    @classmethod
+    def from_environment(cls) -> "IterationLedger | None":
+        path = os.environ.get("LLM_BENCH_SPEND_LEDGER")
+        return cls(path) if path else None
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=30000")
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def initialize(self, cap_usd: float, margin_usd: float) -> None:
+        cap, margin = usd_to_nanos(cap_usd), usd_to_nanos(margin_usd)
+        if not 0 < margin < cap:
+            raise ValueError("The margin must be positive and smaller than the cap")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT cap_nanos, margin_nanos FROM iteration WHERE id=1").fetchone()
+            if row is not None:
+                if (row["cap_nanos"], row["margin_nanos"]) != (cap, margin):
+                    raise ValueError("The iteration ledger already holds a different cap or margin")
+                return
+            conn.execute("INSERT INTO iteration VALUES (1,?,?,?)", (cap, margin, utc_now()))
+
+    def _totals(self, conn: sqlite3.Connection) -> dict[str, int]:
+        iteration = conn.execute("SELECT cap_nanos, margin_nanos FROM iteration WHERE id=1").fetchone()
+        if iteration is None:
+            raise ValueError("The iteration ledger is not initialized; run llm-bench ledger init")
+        external = conn.execute("SELECT COALESCE(SUM(amount_nanos),0) FROM external_spend").fetchone()[0]
+        committed, overrun = conn.execute("""SELECT COALESCE(SUM(amount_nanos - COALESCE(returned_nanos, 0)),0),
+            COALESCE(SUM(overrun_nanos),0) FROM allocations""").fetchone()
+        return {"cap": iteration["cap_nanos"], "margin": iteration["margin_nanos"], "external": external, "committed": committed,
+                "overrun": overrun, "available": iteration["cap_nanos"] - iteration["margin_nanos"] - external - committed,
+                "margin_remaining": iteration["margin_nanos"] - overrun}
+
+    def status(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            totals = self._totals(conn)
+            external = [dict(row) for row in conn.execute("SELECT * FROM external_spend ORDER BY recorded_at, id")]
+            allocations = [dict(row) for row in conn.execute("SELECT * FROM allocations ORDER BY allocated_at, campaign_id")]
+        usd = {f"{name}_usd": nanos_to_usd(value) for name, value in totals.items()}
+        return {**usd, "margin_exhausted": totals["margin_remaining"] <= 0,
+                "external_spend": [{**row, "amount_usd": nanos_to_usd(row.pop("amount_nanos"))} for row in external],
+                "allocations": allocations}
+
+    def record_external(self, amount_usd: float, description: str, evidence: str) -> str:
+        # 在平台 campaign ledger 之外发生的花费（probe 脚本），带说明与证据路径
+        if not description.strip() or not evidence.strip():
+            raise ValueError("External spend requires a description and an evidence path")
+        record_id = new_id()
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._totals(conn)
+            conn.execute("INSERT INTO external_spend VALUES (?,?,?,?,?)",
+                         (record_id, usd_to_nanos(amount_usd), description, evidence, utc_now()))
+        return record_id
+
+    def allocate(self, campaign_id: str, amount_usd: float, data_dir: str | Path) -> None:
+        # campaign 创建时预留其全部预算；剩余额度不足或 margin 已用尽时拒绝
+        validate_id(campaign_id)
+        amount = usd_to_nanos(amount_usd)
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            totals = self._totals(conn)
+            if conn.execute("SELECT 1 FROM allocations WHERE campaign_id=?", (campaign_id,)).fetchone():
+                raise ValueError(f"Campaign {campaign_id} already has an iteration allocation")
+            if totals["margin_remaining"] <= 0:
+                raise BudgetExceeded("The iteration margin is exhausted; every paid dispatch is refused")
+            if amount > totals["available"]:
+                raise BudgetExceeded(f"The iteration ledger has ${nanos_to_usd(max(0, totals['available'])):.6f} unallocated; "
+                                     f"the campaign budget is ${nanos_to_usd(amount):.6f}")
+            conn.execute("INSERT INTO allocations VALUES (?,?,?,0,NULL,?,NULL)",
+                         (campaign_id, str(Path(data_dir).resolve()), amount, utc_now()))
+
+    def authorize(self, campaign_id: str) -> None:
+        # 每个有费用的请求预留前调用：campaign 必须有未关闭的分配，且 margin 未用尽
+        with self.connection() as conn:
+            totals = self._totals(conn)
+            row = conn.execute("SELECT closed_at FROM allocations WHERE campaign_id=?", (campaign_id,)).fetchone()
+        if row is None:
+            raise BudgetExceeded(f"Campaign {campaign_id} has no iteration ledger allocation")
+        if row["closed_at"] is not None:
+            raise BudgetExceeded(f"Campaign {campaign_id} is closed in the iteration ledger")
+        if totals["margin_remaining"] <= 0:
+            raise BudgetExceeded("The iteration margin is exhausted; every paid dispatch is refused")
+
+    def record_overrun(self, campaign_id: str, overrun_nanos: int) -> None:
+        # campaign 的实际花费与保留额超出其分配的部分由 margin 承担
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("UPDATE allocations SET overrun_nanos=? WHERE campaign_id=?", (overrun_nanos, campaign_id)).rowcount != 1:
+                raise KeyError(campaign_id)
+
+    def close(self, campaign_id: str) -> dict[str, Any]:
+        # 关闭 campaign：归还未花费且未保留的额度；uncertain 保留额仍计为已用，超出分配的部分记为 margin 使用
+        with self.connection() as conn:
+            row = conn.execute("SELECT * FROM allocations WHERE campaign_id=?", (campaign_id,)).fetchone()
+        if row is None:
+            raise KeyError(campaign_id)
+        if row["closed_at"] is not None:
+            raise ValueError(f"Campaign {campaign_id} is already closed")
+        data_dir = Path(row["data_dir"])
+        if not (data_dir / "benchmark.sqlite3").is_file():
+            raise ValueError(f"Campaign data directory has no store: {data_dir}")
+        with Store(data_dir).connection() as conn:
+            totals = conn.execute("""SELECT
+                COALESCE(SUM(CASE WHEN status IN ('reserved','dispatched') THEN 1 ELSE 0 END),0) AS in_flight,
+                COALESCE(SUM(CASE WHEN status='settled' THEN actual_nanos WHEN status='uncertain' THEN amount_nanos ELSE 0 END),0) AS used
+                FROM reservations WHERE campaign_id=?""", (campaign_id,)).fetchone()
+        if totals["in_flight"]:
+            raise ValueError(f"Campaign {campaign_id} has requests in flight; close it after they settle")
+        returned = max(0, row["amount_nanos"] - totals["used"])
+        overrun = max(0, totals["used"] - row["amount_nanos"])
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE allocations SET returned_nanos=?, overrun_nanos=?, closed_at=? WHERE campaign_id=? AND closed_at IS NULL",
+                         (returned, overrun, utc_now(), campaign_id))
+        return {"campaign_id": campaign_id, "allocated_usd": nanos_to_usd(row["amount_nanos"]), "used_usd": nanos_to_usd(totals["used"]),
+                "returned_usd": nanos_to_usd(returned), "overrun_usd": nanos_to_usd(overrun)}
+
+
 class BudgetLedger:
-    def __init__(self, store: Store | str | Path):
+    # 单个 data dir 的 campaign ledger；带 iteration ledger 时，有费用的预留需要 campaign 的迭代分配
+    def __init__(self, store: Store | str | Path, iteration: IterationLedger | None = None):
         self.store = store if isinstance(store, Store) else Store(store)
+        self.iteration = iteration
 
     def create_campaign(self, budget_usd: float = 25, campaign_id: str | None = None) -> str:
         campaign_id = validate_id(campaign_id) if campaign_id else new_id()
@@ -92,6 +246,8 @@ class BudgetLedger:
                 metadata: dict[str, Any] | None = None) -> str:
         amount = usd_to_nanos(amount_usd)
         reservation_id, now = new_id(), utc_now()
+        if amount and self.iteration is not None:
+            self.iteration.authorize(campaign_id)
         with self.store.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             campaign = conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
@@ -142,6 +298,12 @@ class BudgetLedger:
             over_bound = actual > row["amount_nanos"]
             conn.execute("UPDATE reservations SET actual_nanos=?,status='settled',updated_at=?,error=? WHERE id=?",
                          (actual, utc_now(), "Provider exceeded declared cost bound" if over_bound else None, reservation_id))
+            # campaign 已用（实际花费与仍保留的额度）超过其预算的部分
+            excess = conn.execute("""SELECT COALESCE(SUM(CASE WHEN q.status='settled' THEN q.actual_nanos
+                WHEN q.status IN ('reserved','dispatched','uncertain') THEN q.amount_nanos ELSE 0 END),0) - c.budget_nanos
+                FROM reservations q JOIN campaigns c ON q.campaign_id=c.id WHERE c.id=?""", (row["campaign_id"],)).fetchone()[0]
+        if over_bound and excess > 0 and self.iteration is not None:
+            self.iteration.record_overrun(row["campaign_id"], excess)
         if over_bound:
             raise BudgetExceeded("provider exceeded reserved cost bound; actual charge recorded")
 

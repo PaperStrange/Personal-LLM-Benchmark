@@ -34,12 +34,12 @@ Deferred: live Agents runner and recovery, automated T2 orchestration, T3 instal
 
 ## Live evaluation sprint
 
-Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/review-live-evaluation-campaign-2026-12-02.md), [live probes](../results/live-probes-2026-12-02/README.md). OpenAI spend approved for the sprint: $11 (2026-12-02); probes spent at most $0.0179.
+Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/review-live-evaluation-campaign-2026-12-02.md), [live probes](../results/live-probes-2026-12-02/README.md). OpenAI spend approved for the sprint: $11 (2026-12-02); probes spent at most $0.0179; spend recorded in the iteration ledger through 2026-12-03: $0.145684.
 
 | ID | Deliverable | Backlog items | Acceptance evidence | Status |
 |---|---|---|---|---|
-| L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | SPRINT |
-| L-2 | Judge qualification with development, held-out, null and size controls | C-1, C-2 | `qualified` record for `gpt-6-luna-decisions` on `t1` | SPRINT (Decisions passed Q1–Q9 3/3 on the development controls in the 2026-12-02 probe) |
+| L-1 | Correctness repairs (truncation, citation parsing, judge layout, timeouts) and the iteration ledger | — | Recorded-log, preflight and ledger tests; live 16,384-token T1 bundle | DONE except the browser view of a truncated attempt, which needs a T1 answer longer than 16,384 tokens |
+| L-2 | Judge qualification with development, held-out, null and size controls | C-1, C-2 | `qualified` record for `gpt-6-luna-decisions` on `t1` | SPRINT (Decisions passed Q1–Q9 3/3 on the development controls through `grade_output`, judge adapter revision 2, 2026-12-03) |
 | L-3 | Calibration tooling, pass@k estimators, cross-judge report | C-3, B-3, F-2, E-1 | Tooling exercised on Campaign 1 outputs | SPRINT (human grades and the further campaign: decision D5) |
 | L-4 | Campaign plans, measures, report engine with intervals, charts | E-3, D-2 | Estimator, report and Chromium tests; budget-refusal campaign | SPRINT |
 | L-5 | Campaign 1: T1 on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra` | D-1, D-2 | `results/campaign-1/` bundle, report, transcript review | SPRINT |

@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .budget import BudgetLedger, BudgetExceeded
-from .contracts import JudgeResult, ProviderProfile, RunConfig, digest
+from .budget import BudgetLedger, BudgetExceeded, IterationLedger
+from .contracts import JudgeResult, ProviderProfile, RunConfig, digest, new_id
 from .storage import Store
 
 
@@ -26,10 +26,12 @@ def default_data_dir() -> Path:
 
 
 class BenchmarkService:
-    def __init__(self, data_dir: str | Path | None = None, profiles: Any = None):
+    def __init__(self, data_dir: str | Path | None = None, profiles: Any = None, iteration: IterationLedger | None = None):
         self.store = Store(data_dir or default_data_dir())
         self.data_dir = self.store.root
-        self.ledger = BudgetLedger(self.store)
+        # 有费用的 campaign 从 iteration ledger 分配；未指定时读取 LLM_BENCH_SPEND_LEDGER
+        self.iteration = iteration or IterationLedger.from_environment()
+        self.ledger = BudgetLedger(self.store, iteration=self.iteration)
         self._thread: threading.Thread | None = None
         self._active_run: str | None = None
         self._viewer: subprocess.Popen | None = None
@@ -186,7 +188,10 @@ class BenchmarkService:
                 raise ValueError("Subjective judge profiles are supported only for workflow review packs")
             require_budget_hook()
             candidate = self._profile(config.provider_id)
-            for profile in [candidate] + ([self._profile(config.judge_profile_id)] if config.judge_profile_id else []):
+            profiles = [candidate] + ([self._profile(config.judge_profile_id)] if config.judge_profile_id else [])
+            if any(profile.paid for profile in profiles) and self.iteration is None:
+                errors.append("Paid profiles require the iteration ledger: set LLM_BENCH_SPEND_LEDGER to its file (llm-bench ledger init)")
+            for profile in profiles:
                 if profile.kind == "api" and not profile.api_key_env:
                     errors.append(f"Paid profile {profile.id} requires a credential environment reference")
                 if profile.api_key_env and not os.environ.get(profile.api_key_env):
@@ -232,7 +237,18 @@ class BenchmarkService:
             data["sample_ids"] = [str(sample.id) for sample in task.dataset]
             data["metadata"] = {**data["metadata"], "task_metadata": task.metadata or {}}
             config = RunConfig.model_validate(data)
-            run = self.store.create_run(config)
+            profiles = [config.provider_config[role] for role in ("candidate", "judge") if config.provider_config[role]]
+            if any(ProviderProfile.model_validate(profile).paid for profile in profiles):
+                # campaign 创建前从 iteration ledger 分配其全部预算；创建失败时关闭分配，额度全部归还
+                campaign_id = new_id()
+                self.iteration.allocate(campaign_id, config.budget_usd, self.data_dir)
+                try:
+                    run = self.store.create_run(config, campaign_id=campaign_id)
+                except BaseException:
+                    self.iteration.close(campaign_id)
+                    raise
+            else:
+                run = self.store.create_run(config)
         except BaseException:
             self._release(lock)
             raise

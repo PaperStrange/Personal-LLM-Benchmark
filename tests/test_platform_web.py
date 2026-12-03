@@ -57,7 +57,7 @@ def test_mutations_require_token_and_same_origin(app_client):
     # 带有效 token 的请求到达 service：preflight 报告未设置的 credential，启动被 service 拒绝，没有创建 run
     preflight = client.post("/api/preflight", json=value, headers=valid)
     assert preflight.status_code == 200
-    assert preflight.json()["errors"] == [f"Missing credential environment reference: {KEY_ENV}"]
+    assert f"Missing credential environment reference: {KEY_ENV}" in preflight.json()["errors"]
     started = client.post("/api/runs", json=value, headers=valid)
     assert started.status_code == 400 and KEY_ENV in started.json()["detail"]
     assert len(service.list_runs()) == 1

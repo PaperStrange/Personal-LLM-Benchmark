@@ -50,6 +50,10 @@ Live tests skip without their environment, and CI does not provide it. Each was 
 | `tests/test_platform_judges.py::test_live_decisions_judge_grades_grounded_control` | `LLM_BENCH_LIVE_OPENAI=1`, an OpenAI credential | 2026-12-03, passed | 0.000166 |
 | `tests/test_platform_judges.py::test_live_local_structured_judge_sends_one_request_per_item` | `LLM_BENCH_LOCAL_JUDGE_URL`, a loopback OpenAI-compatible server with `qwen2.5-7b-instruct-q4_k_m` | 2026-12-03, passed | 0 |
 | `tests/test_platform_judges.py::test_live_local_judge_timeout_keeps_reservation_uncertain` | as above | 2026-12-03, passed | 0 |
+| `tests/test_platform_live.py::test_live_campaign_beyond_the_iteration_ledger_is_refused_before_any_run` | `LLM_BENCH_LIVE_OPENAI=1`, an OpenAI credential, `LLM_BENCH_SPEND_LEDGER` | 2026-12-03, passed | 0 |
+| `tests/test_platform_live.py::test_live_t1_run_completes_at_16k_inside_its_allocation` | as above | 2026-12-03, passed: `stop_reason: stop`, $0.05 allocated, $0.046058 returned at closure | 0.003942 |
+
+The iteration ledger for the $11 approved on 2026-12-02 was created on 2026-12-03 with a $0.50 margin. It records $0.141742 of earlier spend as external entries, one per evidence file.
 
 The local server ran with `--logits_all False`: llama-cpp-python's server keeps logits for every prompt token by default, which for Qwen's 152,064-token vocabulary is about 0.6 MB per token, and the default ran out of memory on the 21.7 KB T1 judge input in a 15 GB workspace.
 

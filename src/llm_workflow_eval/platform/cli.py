@@ -51,11 +51,44 @@ def parser() -> argparse.ArgumentParser:
     show.add_argument("run_id")
     cancel = commands.add_parser("cancel", help="Request cancellation of the active run")
     cancel.add_argument("run_id")
+    ledger = commands.add_parser("ledger", help="Iteration spend ledger at LLM_BENCH_SPEND_LEDGER")
+    actions = ledger.add_subparsers(dest="action", required=True)
+    init = actions.add_parser("init", help="Create the ledger with the iteration cap and the unallocatable margin")
+    init.add_argument("--cap", type=float, required=True)
+    init.add_argument("--margin", type=float, required=True)
+    external = actions.add_parser("record-external", help="Record spend made outside the platform's campaign ledgers")
+    external.add_argument("--amount", type=float, required=True)
+    external.add_argument("--description", required=True)
+    external.add_argument("--evidence", required=True, help="Path or reference to the record of that spend")
+    close = actions.add_parser("close", help="Close a campaign and return its unspent, unreserved amount")
+    close.add_argument("campaign_id")
+    actions.add_parser("status", help="Show the cap, margin, external spend and allocations")
     return root
+
+
+def ledger_command(args: argparse.Namespace) -> dict:
+    from .budget import IterationLedger
+    ledger = IterationLedger.from_environment()
+    if ledger is None:
+        raise ValueError("Set LLM_BENCH_SPEND_LEDGER to the iteration ledger file")
+    if args.action == "init":
+        ledger.initialize(args.cap, args.margin)
+    elif args.action == "record-external":
+        ledger.record_external(args.amount, args.description, args.evidence)
+    elif args.action == "close":
+        return ledger.close(args.campaign_id)
+    return ledger.status()
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command == "ledger":
+        try:
+            print(json.dumps(ledger_command(args), indent=2, allow_nan=False))
+            return 0
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            print(f"llm-bench: {exc}", file=sys.stderr)
+            return 2
     from .service import BenchmarkService
     service = BenchmarkService(args.data_dir)
     try:

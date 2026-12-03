@@ -94,6 +94,12 @@ class ProviderProfile(Contract):
             raise ValueError("api_key_env must name an environment variable")
         return name
 
+    @property
+    def paid(self) -> bool:
+        # 有 API 费用的 profile：api 类型，或登记了价格的本地 profile；mock 没有费用
+        return self.kind != "mock" and (self.kind == "api" or self.input_price_per_million is not None
+                                        or self.output_price_per_million is not None)
+
     def local_endpoint(self) -> Any:
         # 本地 profile 只允许回环地址上的 OpenAI 兼容端点，路径以 /v1 结尾（例如 http://127.0.0.1:11434/v1）
         from urllib.parse import urlparse

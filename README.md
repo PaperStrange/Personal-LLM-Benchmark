@@ -85,6 +85,16 @@ Regrading retains the saved judge configuration and original rollout identity. C
 
 The default $25 application ledger is shared across candidate calls, judge calls, resume and regrading. Bounded cost is reserved before dispatch. Ambiguous timeouts retain reservations. Successes, failures, unscored cases, coverage and uncertain spend remain visible. A budget stop is administrative and unscored. The bound depends on correct configured prices and provider limits, not an unconditional billing guarantee.
 
+Spend across campaigns is capped by an iteration ledger, a SQLite file named by `LLM_BENCH_SPEND_LEDGER`. A run with a paid candidate or judge requires it: the run's campaign budget is allocated from the ledger before the run exists, and a budget larger than the unallocated amount is refused. Every paid request needs an open allocation. Closing a campaign returns its unspent and unreserved amount; uncertain reservations stay counted. The margin is never allocated; spend above a campaign's allocation (best-effort provider limits) draws on it, and once it is used up every paid request is refused.
+
+```bash
+export LLM_BENCH_SPEND_LEDGER=$PWD/.bench-data/iteration-ledger.sqlite
+llm-bench ledger init --cap 11 --margin 0.5
+llm-bench ledger record-external --amount 0.0179 --description "probes" --evidence results/live-probes-2026-12-02/README.md
+llm-bench ledger close CAMPAIGN_ID
+llm-bench ledger status
+```
+
 Inspect logs are stored under `DATA_DIR/logs`. Use the run screen's viewer command or:
 
 ```bash
