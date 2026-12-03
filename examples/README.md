@@ -1,16 +1,16 @@
 # Examples
 
-## Run the T0 gate on a sample candidate
+`t1-sample-candidate.md` is a sample T1 review. The active T1 gate is `t1_gate` in `src/llm_workflow_eval/platform/packs.py`; it checks sections, citations and evidence size against the pack manifest.
+
+The T0 gate script that these examples first used belongs to the v1 evaluator, archived at tag `archive/v1-evaluator` (commit `587b83e`):
 
 ```bash
-python3 src/llm_workflow_eval/judge/t0_checks.py --task T1 \
-  --candidate examples/t1-sample-candidate.md \
-  --inventory fixture/DEBT-INVENTORY.md \
-  --workdir fixture/legacy-billing
+git show 587b83e:src/llm_workflow_eval/judge/t0_checks.py > t0_checks.py
 ```
 
-## Run the pack's own test suite
+## Run the test suite
 
 ```bash
-python3 tests/run_all.py
+uv run python scripts/fetch_test_model.py
+uv run pytest tests -q
 ```

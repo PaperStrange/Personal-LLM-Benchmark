@@ -7,23 +7,28 @@
    gap. Never present a mock as a real result.
 2. **Zero-spend first.** Validate methodology on synthetic fixtures before
    any live or costly run.
-3. **Suite stays green.** `python3 tests/run_all.py` must pass before any
-   commit. Add a regression test for every bug you fix.
+3. **Suite stays green.** `uv run pytest tests -q` (after
+   `uv run python scripts/fetch_test_model.py`) must pass before any commit.
+   Add a regression test for every bug you fix. Tests use no mock, fake or
+   monkeypatch: recorded provider data for pure functions, the local test
+   model for lifecycle paths.
 4. **Plural independent review.** No methodology change lands without
    adversarial + executability review.
 
 ## Adding a task
 
-1. Add the task definition under `tasks/` (see `tasks/T1-global-review.md`
-   for the format).
-2. Add the rubric under `rubrics/` (see `rubrics/rubric-T1.json`).
-3. Add T0 checks in `src/llm_workflow_eval/judge/t0_checks.py`.
-4. Add regression tests under `tests/`.
-5. Document the methodology in `docs/`.
+1. Write a pack manifest, prompt, rubric and source files as described in
+   [custom packs](docs/custom-packs.md); the manifest's sections, anchors and
+   citation settings define the deterministic gate.
+2. Register it with `llm-bench prepare --manifest`.
+3. Add regression tests under `tests/`.
+4. Document the methodology in `docs/`.
 
 ## Layout
 
-- `src/llm_workflow_eval/` — the machinery (judge, drivers, harness)
+- `src/llm_workflow_eval/platform/` — the application (service, engine, gates, judges, ledgers, browser)
+- The v1 evaluator (`src/llm_workflow_eval/judge/`, `src/llm_workflow_eval/drivers/`) and the Angular
+  dashboard are archived at tags `archive/v1-evaluator` and `archive/angular-dashboard` (commit `587b83e`)
 - `tasks/`, `rubrics/`, `fixture/` — the benchmark definition
 - `docs/` — methodology and runbooks
 - `tests/` — the pack's own regression suite ("eval the evals")

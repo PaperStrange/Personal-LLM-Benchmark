@@ -7,17 +7,14 @@ Generates two vintages (seeds 7 and 8) in tmp and asserts:
       EACH variant pair, via the refactored tests/test_anchors.py logic;
   (c) canonical pair still passes (covered by test_anchors; asserted here
       too for the pair);
-  (d) src/llm_workflow_eval/judge/leakage_audit.py is ALL CLEAR on each variant pair;
-  (e) scorecard/aggregate output carries the stamped vintage, and mixed
-      vintages are refused;
+  (e) each variant carries its stamped VINTAGE file;
 plus guards: the generator refuses the canonical tree, leaves canonical
 bytes untouched, keeps line counts (anchors don't shift), keeps anchors
 textually identical, and the rotated code still runs (behavioral
 equivalence with canonical + the T2 apply_discount contract frozen).
 Review follow-ups: variant-inventory prose is span-safe (no English-word or
-API-reference corruption in the judge's answer key), --fixture-vintage
-auto-detects from the inventory's VINTAGE file instead of silently
-defaulting to canonical, and collision check 3 accepts all seeds 0..199.
+API-reference corruption in the judge's answer key), and collision check 3
+accepts all seeds 0..199.
 """
 import hashlib
 import importlib.util
@@ -35,11 +32,6 @@ sys.path.insert(0, TESTS)
 import test_anchors
 
 ROTATE = os.path.join(PACK, "tasks", "t1-legacy-review", "rotate_fixture.py")
-AGGREGATE = os.path.join(PACK, "src", "llm_workflow_eval", "judge", "aggregate.py")
-JUDGE = os.path.join(PACK, "src", "llm_workflow_eval", "judge", "jev_judge.py")
-LEAKAGE = os.path.join(PACK, "src", "llm_workflow_eval", "judge", "leakage_audit.py")
-MOCK_SDK = os.path.join(PACK, "tests", "helpers", "mock_typesafe")
-RUBRIC = os.path.join(PACK, "rubrics", "rubric-T1.json")
 CANON_CODE = os.path.join(PACK, "fixture", "legacy-billing")
 CANON_INV = os.path.join(PACK, "fixture", "DEBT-INVENTORY.md")
 
@@ -166,18 +158,6 @@ class RotationTest(unittest.TestCase):
         except AssertionError as e:
             self.fail("canonical pair: %s" % e)
 
-    # (d) leakage audit on each variant -------------------------------------
-    def test_leakage_audit_all_clear_on_variants(self):
-        for seed, (out, _) in self.variants.items():
-            with self.subTest(seed=seed):
-                p = subprocess.run(
-                    [sys.executable, LEAKAGE,
-                     "--inventory", os.path.join(out, "DEBT-INVENTORY.md"),
-                     "--workdir", os.path.join(out, "legacy-billing")],
-                    capture_output=True, text=True, cwd=PACK)
-                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-                self.assertIn("ALL CLEAR", p.stdout)
-
     # guards -----------------------------------------------------------------
     def test_canonical_tree_untouched_by_generation(self):
         self.assertEqual(tree_hash(CANON_CODE), self.canon_hash,
@@ -255,60 +235,6 @@ class RotationTest(unittest.TestCase):
                           encoding="utf-8") as f:
                     self.assertEqual(f.read().strip(), "v2-seed%d" % seed)
 
-    def _write_run(self, tmp, name, vintage):
-        payload = {"task": "T1", "composite": 72.5, "run_id": name,
-                   "items": [], "fixture_vintage": vintage}
-        p = os.path.join(tmp, name + ".json")
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
-        return p
-
-    def test_aggregate_reports_stamped_vintage(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = [self._write_run(tmp, "r%d" % i, "v2-seed7")
-                     for i in range(2)]
-            p = subprocess.run([sys.executable, AGGREGATE, *paths],
-                               capture_output=True, text=True, cwd=PACK)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("vintage: v2-seed7", p.stdout)
-
-    def test_aggregate_refuses_mixed_vintages(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            p0 = self._write_run(tmp, "r0", "v1-2026-09")
-            p1 = self._write_run(tmp, "r1", "v2-seed7")
-            p = subprocess.run([sys.executable, AGGREGATE, p0, p1],
-                               capture_output=True, text=True, cwd=PACK)
-        self.assertEqual(p.returncode, 2, p.stdout)
-        self.assertIn("mixed fixture vintages", p.stderr)
-
-    def test_aggregate_vintage_flag_must_agree(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = [self._write_run(tmp, "r%d" % i, "v2-seed7")
-                     for i in range(2)]
-            p = subprocess.run(
-                [sys.executable, AGGREGATE, *paths,
-                 "--vintage", "v2-seed8"],
-                capture_output=True, text=True, cwd=PACK)
-        self.assertEqual(p.returncode, 2, p.stdout)
-        self.assertIn("contradicts the stamped", p.stderr)
-
-    def test_aggregate_accepts_unstamped_legacy_inputs(self):
-        # results/dryrun/jev-run*.json predate vintage stamping: they must
-        # still aggregate (as "unknown"), not break the old path.
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = []
-            for i in range(2):
-                payload = {"task": "T1", "composite": 70.0,
-                           "run_id": "legacy%d" % i, "items": []}
-                q = os.path.join(tmp, "old%d.json" % i)
-                with open(q, "w", encoding="utf-8") as f:
-                    json.dump(payload, f)
-                paths.append(q)
-            p = subprocess.run([sys.executable, AGGREGATE, *paths],
-                               capture_output=True, text=True, cwd=PACK)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("vintage: unknown", p.stdout)
-
     def test_build_rename_map_accepts_many_seeds(self):
         # Review finding: the old collision check 3 compared alternatives
         # against Attribute names too (`conn.cursor()`), loudly rejecting
@@ -382,65 +308,6 @@ class RotationTest(unittest.TestCase):
                         and rmap[inner] in code_names:
                     self.assertIn("`%s`" % rmap[inner], inv,
                                   "prose span `%s` not remapped" % inner)
-
-    def test_jev_judge_stamps_fixture_vintage(self):
-        env = dict(os.environ)
-        env["PYTHONPATH"] = MOCK_SDK + os.pathsep + env.get("PYTHONPATH", "")
-        env["TYPESAFE_API_KEY"] = "dryrun-test"
-        env["MOCK_RUN"] = "1"
-        with tempfile.TemporaryDirectory() as tmp:
-            cand = os.path.join(tmp, "cand.md")
-            with open(cand, "w", encoding="utf-8") as f:
-                f.write("config.py:5 hardcodes SECRET_KEY.\n")
-            out = os.path.join(tmp, "stamped.json")
-            p = subprocess.run(
-                [sys.executable, JUDGE, "--rubric", RUBRIC,
-                 "--candidate", cand, "--json-out", out,
-                 "--fixture-vintage", "v2-seed7"],
-                capture_output=True, text=True, cwd=PACK, env=env)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            with open(out, encoding="utf-8") as f:
-                payload = json.load(f)
-            self.assertEqual(payload["fixture_vintage"], "v2-seed7")
-
-            out2 = os.path.join(tmp, "default.json")
-            p = subprocess.run(
-                [sys.executable, JUDGE, "--rubric", RUBRIC,
-                 "--candidate", cand, "--json-out", out2],
-                capture_output=True, text=True, cwd=PACK, env=env)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            with open(out2, encoding="utf-8") as f:
-                payload2 = json.load(f)
-            self.assertEqual(payload2["fixture_vintage"], "v1-2026-09")
-
-            # Auto-detect (review finding): with no --fixture-vintage, a
-            # VINTAGE file next to --inventory stamps the variant; the old
-            # silent canonical default mislabeled variant runs with no
-            # error. Canonical inventory (no VINTAGE file) falls back to
-            # v1-2026-09.
-            var_out, _ = gen_variant(7, tmp)
-            var_inv = os.path.join(var_out, "DEBT-INVENTORY.md")
-            out3 = os.path.join(tmp, "autodetect-variant.json")
-            p = subprocess.run(
-                [sys.executable, JUDGE, "--rubric", RUBRIC,
-                 "--candidate", cand, "--inventory", var_inv,
-                 "--json-out", out3],
-                capture_output=True, text=True, cwd=PACK, env=env)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            with open(out3, encoding="utf-8") as f:
-                payload3 = json.load(f)
-            self.assertEqual(payload3["fixture_vintage"], "v2-seed7")
-
-            out4 = os.path.join(tmp, "autodetect-canonical.json")
-            p = subprocess.run(
-                [sys.executable, JUDGE, "--rubric", RUBRIC,
-                 "--candidate", cand, "--inventory", CANON_INV,
-                 "--json-out", out4],
-                capture_output=True, text=True, cwd=PACK, env=env)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            with open(out4, encoding="utf-8") as f:
-                payload4 = json.load(f)
-            self.assertEqual(payload4["fixture_vintage"], "v1-2026-09")
 
 
 if __name__ == "__main__":

@@ -128,6 +128,6 @@ CI fetches the model, runs the suite with the local model, Chromium and Docker r
 
 The fixture is synthetic and public; no contamination guarantee is made. Three T1 repeats and academic smoke subsets do not establish reliability, superiority or an overall ranking. See [methodology](docs/methodology.md), [implementation plan](docs/plans/inspect-benchmark-platform.md) and [backlog](docs/backlog.md).
 
-`dashboard/`, legacy drivers and `results/` preserve historical material. They are not the active application or a source of current benchmark rankings. Old scores are not silently reinterpreted.
+`results/` preserves historical material; it is not a source of current benchmark rankings, and old scores are not silently reinterpreted. The v1 evaluator and legacy drivers are archived at tag `archive/v1-evaluator`, and the Angular dashboard at `archive/angular-dashboard`; both tags mark commit `587b83e`, the last that contains them.
 
 MIT — see [LICENSE](LICENSE).

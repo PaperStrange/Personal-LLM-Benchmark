@@ -1,4 +1,4 @@
-> Historical v1 runbook. For the active Inspect application, use the [root README](../README.md), [v2 methodology](methodology.md) and [release validation](release-validation.md). Legacy driver commands below are retained for archival context.
+> Historical v1 runbook. For the active Inspect application, use the [root README](../README.md), [v2 methodology](methodology.md) and [release validation](release-validation.md). Legacy driver commands below are retained for archival context: the scripts they run (`src/llm_workflow_eval/judge/`, `src/llm_workflow_eval/drivers/`, `tests/helpers/`) are archived at tag `archive/v1-evaluator` (commit `587b83e`).
 
 # Stage −1 Qualification Runbook
 

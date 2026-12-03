@@ -47,7 +47,7 @@ Source: [plan](plans/live-evaluation-campaign.md), [review record](reviews/revie
 | L-7 | Live Agents runner and PTC comparison | — | Live tests, PTC and harness reports | SPRINT |
 | L-8 | Automated T2 orchestration, damage items, planting in the package | B-2 | CI Docker controls; live `t2-run` per adapter on a Docker host | SPRINT (live attempts: decision D8) |
 | L-9 | T3 installation pack; Ruflo profile | G-2 | CI T3 tests; live `t3` and Ruflo `gate-probe` evidence | SPRINT (live attempts: decision D8) |
-| L-10 | Legacy conversion, archive tags, documentation repairs | — | Conversion and link tests | SPRINT |
+| L-10 | Legacy conversion, archive tags, documentation repairs | — | Conversion and link tests | SPRINT (D9 archive done 2026-12-03: v1 evaluator, legacy drivers, `tests/helpers/` and `dashboard/` removed after commit `587b83e`; the tags exist in the working clone and need pushing by the owner, since this session may not create tags on GitHub; legacy conversion, documentation repairs and the link test remain) |
 | L-11 | Mock-free tests, live CI job, release validation | — | CI green; no mock or fake in `src` or `tests` | SPRINT (platform tests mock-free on a local test model, 2026-12-03; the v1 evaluator's `mock_typesafe` leaves with L-10; `live` CI job: decision D3) |
 
 ---
