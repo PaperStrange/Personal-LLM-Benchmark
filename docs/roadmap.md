@@ -129,7 +129,11 @@ A source-review task on code the owner chooses, registered with the existing `ll
 | An answer key: the known issues as `file:line` anchors in the manifest, and their descriptions in the rubric's `reference_evidence` text, which only the judge sees | Reports citation coverage against the anchors |
 | A rubric: score items with ordered levels and yes/no items | Validates it at registration; judged once Y2 is done |
 
-Exit evidence: the registered pack and three deterministic `gpt-6-luna` runs on it (about $0.03 from the unallocated $0.43).
+Several review kinds on the same code become several packs, one per kind; each pack is one task, so k packs give k independent samples for the statistics of the Measurement design.
+
+Pack sources, answer keys and results on private code stay outside this public repository: in a gitignored data directory while they are built, and in a private repository afterwards.
+
+Exit evidence: the registered packs, each confirmed answer-key item recorded as owner-confirmed, and three deterministic `gpt-6-luna` runs per pack (at most $0.0246 per run at a 131,072-token input bound; four packs fit in the unallocated $0.43).
 
 ### Y2 — A judge for your pack (after M1)
 
@@ -138,6 +142,8 @@ The owner writes the pack's development and held-out controls and a reference re
 ### Y3 — Your campaign (after M2)
 
 The owner picks candidates and repeats; the platform plans the rounds, runs them, and writes the report with intervals and orders. Budget: from the candidates' worst-case bounds, approved per campaign.
+
+Across several packs, the combined score uses weights the owner declares (equal unless set). With n packs as samples, standard errors follow S4 Eq. (1) on per-pack means and candidate comparisons use paired differences, S4 Eq. (7). A weight stability check redraws the weights 10,000 times from a flat Dirichlet distribution and reports, for each candidate order, the share of draws in which it holds; an order is called robust to weighting only when it holds in at least 95 % of draws.
 
 ### Y4 — Your implementation tasks (after M7)
 
