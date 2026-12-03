@@ -52,8 +52,11 @@ jobs:
       - name: Install wheel and run outside the checkout
         shell: bash
         run: |
-          uv run python -m llama_cpp.server --model .models/SmolLM2-135M-Instruct-Q4_K_M.gguf --model_alias smollm2-135m-instruct \
+          # 直接用 .venv 的 Python 启动 server：后台的 uv run 会一直持有 uv cache 锁
+          .venv/bin/python -m llama_cpp.server --model .models/SmolLM2-135M-Instruct-Q4_K_M.gguf --model_alias smollm2-135m-instruct \
             --n_ctx 8192 --n_threads 2 --logits_all False --host 127.0.0.1 --port 8089 > "$RUNNER_TEMP/model-server.log" 2>&1 &
+          server=$!
+          trap 'kill $server' EXIT
           for attempt in $(seq 1 120); do curl -sf http://127.0.0.1:8089/v1/models > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:8089/v1/models > /dev/null
           uv venv "$RUNNER_TEMP/llm-bench-wheel"
