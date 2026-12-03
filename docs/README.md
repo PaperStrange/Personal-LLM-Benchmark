@@ -9,6 +9,7 @@ filed by kind.
 | `../README.md` | Active application installation, CLI and browser operations |
 | `release-validation.md` | Verified software checks and remaining live integration limits |
 | `custom-packs.md` | Register a local workflow manifest |
+| `roadmap.md` | Milestones M0–M7 and the customization track Y1–Y5 |
 | `plans/` | Iteration plans; `live-evaluation-campaign.md` is the active one |
 | `runbook.md` | Historical v1 operations |
 | `archive/` | Preserved historical methodology |
