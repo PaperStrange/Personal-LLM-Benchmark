@@ -10,6 +10,8 @@ filed by kind.
 | `release-validation.md` | Verified software checks and remaining live integration limits |
 | `custom-packs.md` | Register a local workflow manifest |
 | `roadmap.md` | Milestones M0–M7 and the customization track Y1–Y5 |
+| `handover.md` | Current state, the next slice of work and what waits on the owner; read first in a new session |
+| `claude-usage-strategy.md` | How work is paced within the Claude plan's 5-hour and weekly limits |
 | `plans/` | Iteration plans; `live-evaluation-campaign.md` is the active one |
 | `runbook.md` | Historical v1 operations |
 | `archive/` | Preserved historical methodology |

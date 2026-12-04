@@ -35,7 +35,7 @@ Every recorded result means what it says, and spend cannot exceed the approval.
 | Deliverables | L-1 (truncation as candidate failure, citation parsing, judge input layout, structured judge settings, timeouts, iteration ledger); L-11 test rules and removal of mocks and fakes; L-10 archive of the v1 evaluator and dashboard |
 | Exit evidence | Live 16,384-token `gpt-6-luna` T1 run stored as a bundle; iteration ledger tests; CI green with `grep` finding no mock or fake in `src` or `tests`; archive tags pushed |
 | Budget | $0.02 |
-| Decisions needed | D2 (prices, attestation), D3 (CI secret), D9 (archive) |
+| Decisions needed | D2 (prices, attestation); D3 and D9 decided |
 
 ### M1 — Qualified judge
 
@@ -43,10 +43,10 @@ A judge whose scores separate good reviews from broken ones on controls it has n
 
 | | |
 |---|---|
-| Deliverables | T1 task-validity audit with `reference.md`; L-2 controls (development, held-out, null, size probe) and qualification procedure; preflight requires a qualified judge |
-| Exit evidence | `docs/reviews/review-task-validity-<date>.md`; `qualified` record for `gpt-6-luna-decisions` on `t1` (Q1–Q10 in 3/3 repeats, 37 stored responses) |
-| Budget | $1.22 |
-| Decisions needed | none beyond M0 |
+| Deliverables | T1 task-validity audit with `reference.md`; L-2 controls (development, held-out, null, size probe) and qualification procedure; preflight requires a qualified judge; the judge pool (D17): structured adapter on the Responses endpoint for `gpt-6-astra` and `gpt-6-sol`; the daily token guard for complimentary tokens (D19) |
+| Exit evidence | `docs/reviews/review-task-validity-<date>.md`; `qualified` records on `t1` for `gpt-6-luna-decisions`, `gpt-6-astra-structured` and `gpt-6-sol-structured` (Q1–Q10 in 3/3 repeats, 37 grades each) |
+| Budget | $1.22 at list price for the Decisions judge; the structured judges on complimentary tokens, about 3.7 million tokens (about 4 days of quota at the Launch level, 15 at Build) |
+| Decisions needed | D22 (data-sharing level); the owner sets up the sharing project and its key and adds credit (D19) |
 
 ### M2 — Campaign machinery
 
@@ -57,18 +57,18 @@ Several runs share one ledger, and reports compute intervals, orders and account
 | Deliverables | L-4 (campaign plans and rounds, campaign bundles and regrade, measures, report engine, charts, CLI report); L-10 legacy conversion and documentation repairs |
 | Exit evidence | Estimator tests against hand-computed tables; report tests on converted historical runs; Chromium chart test under the unchanged CSP; the $0.05 refusal campaign |
 | Budget | $0.05 |
-| Decisions needed | D15 (comparison rules) |
+| Decisions needed | none (D15 decided 2026-12-04) |
 
 ### M3 — Campaign 1
 
-The first graded comparison: T1 raw-model baseline on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra`.
+The first graded comparison: T1 raw-model baseline on `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6-astra`, each pair ranked by the judge outside both candidates' model lines.
 
 | | |
 |---|---|
-| Deliverables | L-5 in three Latin-square rounds at least two hours apart; transcript review; L-3 calibration tooling exercised on its outputs |
+| Deliverables | L-5 in five Latin-square rounds at least two hours apart (5 repeats); transcript review; L-3 calibration tooling exercised on its outputs |
 | Exit evidence | `results/campaign-1/` (campaign bundle, `report.json`, `report.md`, `transcript-review.md`, provider reconciliation); bit-for-bit regeneration from the bundle |
-| Budget | $4.91 |
-| Decisions needed | D1 (harness), D10 (repeats) |
+| Budget | complimentary tokens, about 1.2 million (2 days of quota at the Launch level, 5 at Build); $0.50 for reconciliation differences |
+| Decisions needed | none (D1 and D10 decided 2026-12-04) |
 
 ### M4 — Harness runs
 
@@ -137,7 +137,7 @@ Exit evidence: the registered packs, each confirmed answer-key item recorded as 
 
 ### Y2 — A judge for your pack (after M1)
 
-The owner writes the pack's development and held-out controls and a reference review that reaches the top level of every rubric item; two reviewers audit the pack. A pack whose rubric lacks `subject` is registered again under a new ID with it before qualification. The platform runs the qualification procedure on it. Budget: $1.22 for two qualification runs, outside the current allocation (decision needed when Y2 starts).
+The owner writes the pack's development and held-out controls and a reference review that reaches the top level of every rubric item; two reviewers audit the pack. A pack whose rubric lacks `subject` is registered again under a new ID with it before qualification (the `-v3` packs carry it). The platform runs the qualification procedure on it. Private packs run without data sharing, so every call is billed from account credit; the judges for them are chosen when Y2 starts (D21: qualification on the private packs costs about $0.20 with `gpt-6-luna`, $5 with `gpt-6-sol`, over $20 with `gpt-6-astra`).
 
 ### Y3 — Your campaign (after M2)
 
