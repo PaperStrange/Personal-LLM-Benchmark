@@ -8,8 +8,8 @@ The current state of the work, for the next session to read first. Each session 
 - **Milestone M0 done** ([roadmap](roadmap.md)): truncation, citations, judge layout, iteration ledger, mock-free tests on a local model, archive of the v1 evaluator. CI green at `9129382`.
 - **Customization track:** Y1 done; v3 packs registered for judged runs (Y2), with every rubric's `subject` and the change-review decisions (C3 required, one valid extra finding).
 - **Decisions** D1, D3, D9, D10 (5 repeats), D15, D17 (judge pool: `gpt-6-luna-decisions`, `gpt-6-astra-structured`, `gpt-6-sol-structured`), D18 (same model line counts as self-grading), D19 (credit and complimentary tokens), D20 (change-review answer key) are recorded in the [plan](plans/live-evaluation-campaign.md) table.
-- **Spend:** $0.145684 recorded in the iteration ledger (`.bench-data/iteration-ledger.sqlite`, set `LLM_BENCH_SPEND_LEDGER` to it; a copy lives on the private branch under `ledger/`). The OpenAI account's credit is exhausted: on 2026-12-05 a request with the stored key still returned `credit_balance_exhausted`.
-- **Data sharing** is on for the project of the key stored for `api.openai.com` in this environment (owner, 2026-12-05). That key serves public material only (T1, its controls, Campaign 1, `t1-large-v1`); no private pack runs with it (D19).
+- **Spend:** $0.145684 recorded in the iteration ledger (`.bench-data/iteration-ledger.sqlite`, set `LLM_BENCH_SPEND_LEDGER` to it; a copy lives on the private branch under `ledger/`). The OpenAI account's credit is exhausted: on 2026-12-05 requests with the old key and with the owner's new key both returned `credit_balance_exhausted`. Live calls are paused until the owner adds credit (owner, 2026-12-05).
+- **Data sharing** is on for the OpenAI project of the key stored for `api.openai.com` in this environment; the owner replaced that key on 2026-12-05 with a new key of the same project. That key serves public material only (T1, its controls, Campaign 1, `t1-large-v1`); no private pack runs with it (D19).
 
 ## Waiting on the owner
 
