@@ -118,13 +118,14 @@ The patch is applied and executed only inside a non-root, network-disabled, reso
 
 ```bash
 uv run python scripts/fetch_test_model.py
+uv run python scripts/build_llama_server.py
 uv run pytest tests -q
 uv build
 ```
 
-No test uses a mock, fake or monkeypatch. Pure functions are tested on recorded provider data from `results/`. Engine, service, judge and browser lifecycle tests run against a real local model: `tests/conftest.py` starts `llama-cpp-python`'s server with SmolLM2-135M-Instruct (Q4_K_M, pinned by Hugging Face revision and SHA-256 in `scripts/fetch_test_model.py`); without the downloaded model those tests skip, and `LLM_BENCH_REQUIRE_LOCAL_MODEL=1` makes that a failure. OpenAI live tests (`LLM_BENCH_LIVE_OPENAI=1` with `LLM_BENCH_SPEND_LEDGER`), Docker verifier tests (`LLM_BENCH_DOCKER_TESTS=1`) and the dataset download test (`LLM_BENCH_NETWORK_TESTS=1`) skip without their environment.
+No test uses a mock, fake or monkeypatch. Pure functions are tested on recorded provider data from `results/`. Engine, service, judge and browser lifecycle tests run against a real local model: `tests/conftest.py` starts `llama-cpp-python`'s server with SmolLM2-135M-Instruct (Q4_K_M, pinned by Hugging Face revision and SHA-256 in `scripts/fetch_test_model.py`). Judges on the Responses endpoint are tested against `llama-server`, which `scripts/build_llama_server.py` builds from the llama.cpp source inside the locked `llama-cpp-python` source distribution (checked against the SHA-256 in `uv.lock`; CMake, Ninja and a C++ compiler required). Without the downloaded model or the built server those tests skip, and `LLM_BENCH_REQUIRE_LOCAL_MODEL=1` makes that a failure. OpenAI live tests (`LLM_BENCH_LIVE_OPENAI=1` with `LLM_BENCH_SPEND_LEDGER`), Docker verifier tests (`LLM_BENCH_DOCKER_TESTS=1`) and the dataset download test (`LLM_BENCH_NETWORK_TESTS=1`) skip without their environment.
 
-CI fetches the model, runs the suite with the local model, Chromium and Docker required, runs the dataset download test, and installs the wheel outside the checkout, where it runs a local-model evaluation and round-trips the committed live bundle. See [release validation](docs/release-validation.md) for the checks run and their evidence.
+CI fetches the model, builds `llama-server` (cached by the lock file and build script), runs the suite with the local model, Chromium and Docker required, runs the dataset download test, and installs the wheel outside the checkout, where it runs a local-model evaluation and round-trips the committed live bundle. See [release validation](docs/release-validation.md) for the checks run and their evidence.
 
 The fixture is synthetic and public; no contamination guarantee is made. Three T1 repeats and academic smoke subsets do not establish reliability, superiority or an overall ranking. See [methodology](docs/methodology.md), [implementation plan](docs/plans/inspect-benchmark-platform.md) and [backlog](docs/backlog.md).
 

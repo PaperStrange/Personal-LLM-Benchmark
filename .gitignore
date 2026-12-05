@@ -21,3 +21,5 @@ test-results/
 .scratch/
 # 测试用的本地模型（scripts/fetch_test_model.py 下载）
 .models/
+# 测试用的 llama-server（scripts/build_llama_server.py 构建）
+.tools/

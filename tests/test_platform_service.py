@@ -12,8 +12,8 @@ import pytest
 from llm_workflow_eval.platform.budget import IterationLedger
 from llm_workflow_eval.platform.service import BenchmarkService, BusyError
 from llm_workflow_eval.platform.verifier import ASSETS, fixture_digest
-from tests.conftest import (GATE_FAILURE_PACK, TEST_PACK, ServerHold, local_judge, local_profile, run_request, start_model_server,
-                            stop_model_server)
+from tests.conftest import (GATE_FAILURE_PACK, TEST_PACK, ServerHold, local_judge, local_profile, responses_judge, run_request,
+                            start_model_server, stop_model_server)
 
 # 生命周期集成：与浏览器、CLI 相同的 service，候选模型与 judge 是本地测试模型（llama-cpp-python server）
 
@@ -122,6 +122,18 @@ def test_judged_run_grades_each_rollout_with_the_local_judge(tmp_path, local_mod
     assert len(judged) == 2
     assert all(grade["status"] == "completed" and grade["metadata"]["adapter_revision"] == "2" for grade in judged)
     assert reservation_count(service, "judge") == 2
+
+
+def test_judged_run_with_a_responses_judge(tmp_path, local_model, llama_server):
+    # 候选模型在 llama-cpp-python server 上，judge 经 Responses endpoint 在 llama-server 上；judge profile 进入 run 的 cohort 配置
+    judge = responses_judge(llama_server.base_url)
+    service = local_service(tmp_path / "data", local_model.base_url, judge=judge)
+    run = service.start(run_request("local-model-check", 1, judge_profile_id=judge.id), background=False)
+    assert run["status"] == "completed"
+    assert run["config"]["provider_config"]["judge"]["metadata"]["endpoint"] == "responses"
+    (grade,) = [grade for grade in run["grades"] if grade["judge_id"] == judge.id]
+    assert grade["status"] == "completed" and grade["metadata"]["endpoint"] == "responses"
+    assert reservation_count(service, "judge") == 1
 
 
 def test_judge_budget_stop_is_administrative(tmp_path, local_model):

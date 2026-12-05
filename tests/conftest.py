@@ -25,6 +25,35 @@ def model_path() -> Path:
     return Path(os.environ.get("LLM_BENCH_TEST_MODEL", ROOT / ".models/SmolLM2-135M-Instruct-Q4_K_M.gguf"))
 
 
+def llama_server_path() -> Path:
+    return Path(os.environ.get("LLM_BENCH_LLAMA_SERVER", ROOT / ".tools/llama-server/build/bin/llama-server"))
+
+
+def require(path: Path, script: str) -> None:
+    # 缺少本地测试资源时跳过；LLM_BENCH_REQUIRE_LOCAL_MODEL=1（CI）时改为失败
+    if path.is_file():
+        return
+    if os.environ.get("LLM_BENCH_REQUIRE_LOCAL_MODEL") == "1":
+        pytest.fail(f"Local model tests require {path}; run {script}")
+    pytest.skip(f"{path} is missing: run {script}")
+
+
+def wait_ready(process: subprocess.Popen, base_url: str, log_path: Path) -> None:
+    deadline = time.monotonic() + 120
+    with httpx.Client(trust_env=False) as client:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                pytest.fail(f"Local model server exited:\n{log_path.read_text()}")
+            try:
+                if client.get(base_url + "/models", timeout=0.5).status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.1)
+    stop_model_server(process)
+    pytest.fail(f"Local model server did not become ready:\n{log_path.read_text()}")
+
+
 def free_port() -> int:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -34,10 +63,7 @@ def free_port() -> int:
 def start_model_server(log_path: Path, port: int | None = None) -> tuple[subprocess.Popen, str]:
     # 启动一个真实的 llama-cpp-python server；返回进程与以 /v1 结尾的 base URL；给定 port 时在同一地址重新启动
     path = model_path()
-    if not path.is_file():
-        if os.environ.get("LLM_BENCH_REQUIRE_LOCAL_MODEL") == "1":
-            pytest.fail(f"Local model tests require {path}; run scripts/fetch_test_model.py")
-        pytest.skip(f"local test model not downloaded: run scripts/fetch_test_model.py ({path})")
+    require(path, "scripts/fetch_test_model.py")
     port = port or free_port()
     log = log_path.open("a")
     # --interrupt_requests False：新请求不打断正在进行的流式请求，server 按到达顺序逐个处理
@@ -45,19 +71,25 @@ def start_model_server(log_path: Path, port: int | None = None) -> tuple[subproc
                                 "--n_ctx", "8192", "--n_threads", "2", "--logits_all", "False", "--interrupt_requests", "False",
                                 "--host", "127.0.0.1", "--port", str(port)], stdout=log, stderr=subprocess.STDOUT)
     base_url = f"http://127.0.0.1:{port}/v1"
-    deadline = time.monotonic() + 120
-    with httpx.Client(trust_env=False) as client:
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                pytest.fail(f"Local model server exited:\n{log_path.read_text()}")
-            try:
-                if client.get(base_url + "/models", timeout=0.5).status_code == 200:
-                    return process, base_url
-            except httpx.HTTPError:
-                pass
-            time.sleep(0.1)
-    stop_model_server(process)
-    pytest.fail(f"Local model server did not become ready:\n{log_path.read_text()}")
+    wait_ready(process, base_url, log_path)
+    return process, base_url
+
+
+def start_llama_server(log_path: Path) -> tuple[subprocess.Popen, str]:
+    # 启动 scripts/build_llama_server.py 构建的 llama-server（提供 /v1/responses），加载同一个测试模型
+    path = model_path()
+    require(path, "scripts/fetch_test_model.py")
+    binary = llama_server_path()
+    require(binary, "scripts/build_llama_server.py")
+    port = free_port()
+    log = log_path.open("a")
+    # Responses 请求不带 temperature 与 seed，server 的默认采样决定输出；--temp 0 --seed 0 使测试输出可重复
+    process = subprocess.Popen([str(binary), "--model", str(path), "--alias", MODEL_ALIAS, "--ctx-size", "8192", "--threads", "2",
+                                "--temp", "0", "--seed", "0", "--host", "127.0.0.1", "--port", str(port)],
+                               stdout=log, stderr=subprocess.STDOUT)
+    base_url = f"http://127.0.0.1:{port}/v1"
+    wait_ready(process, base_url, log_path)
+    return process, base_url
 
 
 def stop_model_server(process: subprocess.Popen) -> None:
@@ -101,6 +133,16 @@ def local_judge(base_url: str, **updates) -> ProviderProfile:
     return profile.model_copy(update=updates)
 
 
+def responses_judge(base_url: str, **updates) -> ProviderProfile:
+    # Responses endpoint 上的 structured judge：与 OpenAI 推理模型的 profile 相同，不声明 temperature 与 seed
+    # llama-server 不从第一个 token 起约束 schema，测试模型先写 ```json 再由 server 解析，回答约 20 个 token
+    profile = ProviderProfile(id="local-responses-judge", model=f"openai/{MODEL_ALIAS}", kind="local", base_url=base_url,
+                              offline=True, max_input_tokens=8192,
+                              metadata={"adapter": "structured", "endpoint": "responses", "reasoning_effort": "low",
+                                        "response_format": "json_schema", "request_timeout_seconds": 120, "max_output_tokens": 64})
+    return profile.model_copy(update=updates)
+
+
 def run_request(pack_id: str, repeats: int, **extra) -> dict:
     return {"pack_id": pack_id, "provider_id": "local-smollm2", "repeats": repeats, "max_tokens": 256, "timeout_seconds": 120,
             "budget_usd": 0, **extra}
@@ -120,6 +162,16 @@ class LocalModel:
 def local_model(tmp_path_factory) -> LocalModel:
     log_path = tmp_path_factory.mktemp("local-model") / "server.log"
     process, base_url = start_model_server(log_path)
+    try:
+        yield LocalModel(base_url, log_path)
+    finally:
+        stop_model_server(process)
+
+
+@pytest.fixture(scope="session")
+def llama_server(tmp_path_factory) -> LocalModel:
+    log_path = tmp_path_factory.mktemp("llama-server") / "server.log"
+    process, base_url = start_llama_server(log_path)
     try:
         yield LocalModel(base_url, log_path)
     finally:

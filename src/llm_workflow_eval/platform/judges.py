@@ -22,6 +22,11 @@ STRUCTURED_SYSTEM = ("You are a grader. Answer the rubric question that follows 
 
 PRICE_SOURCE_FIELDS = ("url", "retrieved_on", "tier", "context", "cache_write_ttl")
 
+# structured judge 的请求 endpoint：chat（Chat Completions，本地 server）或 responses（OpenAI 推理模型）
+ENDPOINTS = ("chat", "responses")
+# Responses endpoint 的 reasoning.effort 取值；模型实际接受哪些由其第一次 live grade 确认
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+
 
 def _dump(value: Any) -> dict:
     if hasattr(value, "model_dump"):
@@ -172,6 +177,10 @@ def validate_judge_rubric(rubric: dict) -> None:
     decisions_questions(rubric)
 
 
+def endpoint(profile: Any) -> str:
+    return profile.metadata.get("endpoint", "chat")
+
+
 def structured_request(profile: Any, question: dict, content: str, max_tokens: int) -> dict:
     # 一个 rubric item 一个请求；system 与 judge input 在各请求间相同，便于 prompt cache，item 问题放在最后
     if question["type"] == "score":
@@ -185,20 +194,40 @@ def structured_request(profile: Any, question: dict, content: str, max_tokens: i
     else:
         raise ValueError("The structured adapter grades score and predicate items only")
     schema = {"type": "object", "properties": {"answer": value}, "required": ["answer"], "additionalProperties": False}
+    question_text = f"=== RUBRIC QUESTION (trusted) ===\n{ask}\nReturn only the JSON object {{\"answer\": <value>}}."
+    if endpoint(profile) == "responses":
+        # 推理模型拒绝采样设置，不发送 temperature 与 seed；store false：provider 不保留回答，平台的记录是唯一副本
+        return {"model": profile.model.split("/", 1)[-1], "instructions": STRUCTURED_SYSTEM,
+                "input": [{"role": "user", "content": content}, {"role": "user", "content": question_text}],
+                "text": {"format": {"type": "json_schema", "name": "rubric_answer", "schema": schema, "strict": True}},
+                "reasoning": {"effort": profile.metadata["reasoning_effort"]}, "max_output_tokens": max_tokens, "store": False}
     if profile.metadata["response_format"] == "json_schema":
         response_format = {"type": "json_schema", "json_schema": {"name": "rubric_answer", "schema": schema, "strict": True}}
     else:
         response_format = {"type": "json_object", "schema": schema}
     return {"model": profile.model.split("/", 1)[-1],
             "messages": [{"role": "system", "content": STRUCTURED_SYSTEM}, {"role": "user", "content": content},
-                         {"role": "user", "content": f"=== RUBRIC QUESTION (trusted) ===\n{ask}\nReturn only the JSON object {{\"answer\": <value>}}."}],
+                         {"role": "user", "content": question_text}],
             "response_format": response_format, "temperature": profile.metadata["temperature"],
             "seed": profile.metadata["seed"], "max_tokens": max_tokens}
 
 
-def parse_structured_answer(response: dict, question: dict) -> float:
+def structured_text(response: dict, kind: str) -> str:
+    if kind == "chat":
+        return response["choices"][0]["message"]["content"]
+    # Responses：只接受完成的回答；达到 max_output_tokens 的回答 status 为 incomplete，不截断后解析
+    if response.get("status") != "completed":
+        raise ValueError(f"Response status {response.get('status')}: {response.get('incomplete_details')}")
+    parts = [part for item in response["output"] if item["type"] == "message" for part in item["content"]]
+    refusals = [part["refusal"] for part in parts if part["type"] == "refusal"]
+    if refusals:
+        raise ValueError("Question refused: " + " ".join(refusals))
+    return "".join(part["text"] for part in parts if part["type"] == "output_text")
+
+
+def parse_structured_answer(response: dict, question: dict, kind: str) -> float:
     # 返回 0–1 的 item 分数；score item 的回答必须是整数 level index
-    answer = json.loads(response["choices"][0]["message"]["content"])["answer"]
+    answer = json.loads(structured_text(response, kind))["answer"]
     if question["type"] == "score":
         if isinstance(answer, bool) or not isinstance(answer, int):
             raise ValueError("A score answer must be an integer level index")
@@ -213,6 +242,15 @@ def _chat_usage(response: dict) -> dict:
     usage = response.get("usage") or {}
     return {**usage, "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
             "input_tokens_details": usage.get("prompt_tokens_details") or {}}
+
+
+def _responses_usage(response: dict) -> dict:
+    # Responses 的 usage 已是 input_tokens / output_tokens / input_tokens_details 形式；output_tokens 含 reasoning tokens
+    # server 未报告的 cache 计数（如 llama-server 没有 cache_write_tokens，SDK 记为 null）按没有该类 token 计价
+    usage = response.get("usage") or {}
+    details = usage.get("input_tokens_details") or {}
+    return {**usage, "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+            "input_tokens_details": {name: count for name, count in details.items() if count is not None}}
 
 
 def price_source(profile: Any) -> dict:
@@ -242,13 +280,23 @@ def validate_judge_profile(profile: Any) -> None:
     if adapter not in ("structured", "decisions"):
         raise ValueError("Unknown registered judge adapter")
     _setting(profile, "request_timeout_seconds", 1, 86_400)
-    if adapter == "structured":
+    if adapter == "structured" and endpoint(profile) not in ENDPOINTS:
+        raise ValueError(f"Judge profile {profile.id} has metadata.endpoint {endpoint(profile)!r}; use one of " + ", ".join(ENDPOINTS))
+    if adapter == "structured" and endpoint(profile) == "chat":
         _setting(profile, "temperature", 0, 2)
         seed = profile.metadata.get("seed")
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise ValueError(f"Judge profile {profile.id} requires an integer metadata.seed")
         if profile.metadata.get("response_format") not in ("json_schema", "json_object_schema"):
             raise ValueError(f"Judge profile {profile.id} requires metadata.response_format json_schema or json_object_schema")
+    if adapter == "structured" and endpoint(profile) == "responses":
+        if "temperature" in profile.metadata or "seed" in profile.metadata:
+            raise ValueError(f"Judge profile {profile.id} uses the responses endpoint, which sends no temperature or seed; "
+                             "remove metadata.temperature and metadata.seed")
+        if profile.metadata.get("reasoning_effort") not in REASONING_EFFORTS:
+            raise ValueError(f"Judge profile {profile.id} requires metadata.reasoning_effort, one of " + ", ".join(REASONING_EFFORTS))
+        if profile.metadata.get("response_format") != "json_schema":
+            raise ValueError(f"Judge profile {profile.id} on the responses endpoint requires metadata.response_format json_schema")
     if profile.paid:
         if profile.input_price_per_million is None or profile.output_price_per_million is None:
             raise ValueError("Paid judge profiles require known input and output prices")
@@ -360,7 +408,8 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
         sizes = [len((content + json.dumps(questions)).encode())]
     else:
         requests = [structured_request(profile, question, content, output_bound) for question in questions]
-        sizes = [len(json.dumps(request["messages"]).encode()) for request in requests]
+        sizes = [len(json.dumps(request["messages"] if "messages" in request else [request["instructions"], request["input"]]).encode())
+                 for request in requests]
     if max(sizes) + 1024 > profile.max_input_tokens:
         raise ValueError("Judge request exceeds the registered bounded input size; no truncation is permitted")
     if adapter == "decisions" and profile.paid:
@@ -400,9 +449,12 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
             responses: dict[str, dict] = {}
             usages: dict[str, dict] = {}
             problems: list[str] = []
+            kind = endpoint(profile)
+            create, normalize = ((client.responses.create, _responses_usage) if kind == "responses"
+                                 else (client.chat.completions.create, _chat_usage))
             for item, question, request in zip(rubric["items"], questions, requests):
-                raw, usage, cost, reservation, error = _send(profile, ledger, partial(client.chat.completions.create, **request),
-                                                             bound=bound, normalize=_chat_usage, **ids)
+                raw, usage, cost, reservation, error = _send(profile, ledger, partial(create, **request), bound=bound,
+                                                             normalize=normalize, **ids)
                 responses[item["id"]], usages[item["id"]] = raw, usage
                 costs.append(cost)
                 reservations.append(reservation)
@@ -411,7 +463,7 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
                     pricing.append(error)
                     break
                 try:
-                    scores[item["id"]] = parse_structured_answer(raw, question)
+                    scores[item["id"]] = parse_structured_answer(raw, question, kind)
                 except (ValueError, TypeError, IndexError, KeyError) as exc:
                     problems.append(f"{item['id']}: {exc}")
             composite = None if problems or pricing else _composite(rubric["items"], scores)
@@ -421,7 +473,8 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
                                  usage={"input_tokens": sum(usage["input_tokens"] for usage in usages.values()),
                                         "output_tokens": sum(usage["output_tokens"] for usage in usages.values()),
                                         "requests": len(usages), "items": usages},
-                                 error="; ".join(problems) or None, metadata={"adapter": "structured", "calibration": "provisional"}, **identity)
+                                 error="; ".join(problems) or None,
+                                 metadata={"adapter": "structured", "endpoint": kind, "calibration": "provisional"}, **identity)
     finally:
         if owned is not None:
             owned.close()

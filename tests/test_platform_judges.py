@@ -10,8 +10,9 @@ from llm_workflow_eval.platform.contracts import ProviderProfile, RunConfig
 from llm_workflow_eval.platform.judges import (JUDGE_ADAPTER_REVISION, GRADING_INSTRUCTIONS, cost_basis, decisions_questions,
                                                grade_output, judge_input, parse_decisions, parse_structured_answer, reported_cost,
                                                structured_request, validate_judge_profile, validate_judge_rubric)
-from llm_workflow_eval.platform.packs import fixture_sources, load_rubric, numbered_source
+from llm_workflow_eval.platform.packs import fixture_sources, load_rubric, numbered_source, t1_gate
 from llm_workflow_eval.platform.storage import Store
+from tests.conftest import TEST_PACK, responses_judge
 
 # judge adapter 测试：解析与定价用已提交的真实 provider 回答；ledger 与 store 是真实的 SQLite；
 # 需要 provider 的路径是 live 测试，没有对应环境变量时跳过
@@ -34,6 +35,8 @@ LOCAL = ProviderProfile(id="qwen2.5-7b-structured", model="openai/qwen2.5-7b-ins
 # 端口 9 上没有服务：预算拒绝发生在任何请求之前，这个端点永远不会被连接
 PRICED_LOCAL = LOCAL.model_copy(update={"id": "priced-local", "base_url": "http://127.0.0.1:9/v1", "input_price_per_million": 1.0,
                                         "output_price_per_million": 1.0, "metadata": {**LOCAL.metadata, "bounded_request": True}})
+# Responses endpoint 上的 structured judge（端口 9 上没有服务；只用于请求构建与校验）
+RESPONSES = responses_judge("http://127.0.0.1:9/v1")
 RUBRIC = {"id": "smoke", "revision": "2", "items": [{"id": "grounded", "kind": "noul", "instructions": "Grounded in evidence?", "weight": 1}, {"id": "quality", "kind": "score", "instructions": "Quality?", "criteria": ["bad", "partial", "good", "excellent"], "weight": 1}]}
 
 
@@ -46,6 +49,32 @@ def campaign(tmp_path: Path, budget: float) -> tuple[Store, BudgetLedger, dict, 
     run = store.create_run(RunConfig(pack_id="t1", provider_id="authored-control", repeats=1, budget_usd=budget))
     attempt = store.create_attempt(run["id"], "grounded")
     return store, BudgetLedger(store), run, attempt
+
+
+def check_pack() -> tuple[dict, dict, dict[str, str]]:
+    # 本地测试 pack 的 manifest、rubric（加一个 score item，使每次 grade 发送 predicate 与 score 两个请求）与源文件
+    manifest = json.loads(TEST_PACK.read_text(encoding="utf-8"))
+    rubric = json.loads((TEST_PACK.parent / manifest["rubric_file"]).read_text(encoding="utf-8"))
+    rubric["items"].append({"id": "clarity", "kind": "score", "weight": 1, "instructions": "How clearly does the answer state the build server?",
+                            "criteria": ["Unclear", "Partly clear", "Clear"]})
+    sources = {name: (TEST_PACK.parent / name).read_text(encoding="utf-8") for name in manifest["files"]}
+    return manifest, rubric, sources
+
+
+def grade_check_pack(tmp_path: Path, profile: ProviderProfile, budget: float) -> tuple[Store, BudgetLedger, dict, object]:
+    store, ledger, run, attempt = campaign(tmp_path, budget)
+    manifest, rubric, sources = check_pack()
+    candidate = "## Answer\nThe build server is Juniper (notes.txt:2).\n"
+    result = grade_output(profile, rubric, {"candidate": candidate, "sources": sources}, ledger=ledger, campaign_id=run["campaign_id"],
+                          attempt_id=attempt.id, rollout_id=attempt.rollout_id, timeout=120,
+                          gate_result=t1_gate(candidate, sources=sources, manifest=manifest))
+    return store, ledger, run, result
+
+
+def answer_schema(question: dict) -> dict:
+    if question["type"] == "score":
+        return {"type": "integer", "enum": list(range(len(question["levels"])))}
+    return {"type": "number", "minimum": 0, "maximum": 1}
 
 
 def response(predicate=.75, score=1.5):
@@ -105,11 +134,62 @@ def test_structured_requests_one_per_item_with_shared_prefix(response_format):
         else:
             assert response_format_value["type"] == "json_object"
             schema = response_format_value["schema"]
-        answer = schema["properties"]["answer"]
-        if question["type"] == "score":
-            assert answer == {"type": "integer", "enum": list(range(len(question["levels"])))}
-        else:
-            assert answer == {"type": "number", "minimum": 0, "maximum": 1}
+        assert schema["properties"]["answer"] == answer_schema(question)
+
+
+def test_responses_requests_share_prefix_and_send_no_sampling_settings():
+    rubric = load_rubric("t1")
+    content = judge_input(fixture_sources(), rubric, (CONTROLS / "grounded.md").read_text(encoding="utf-8"))
+    questions = decisions_questions(rubric)
+    requests = [structured_request(RESPONSES, question, content, 64) for question in questions]
+    assert len(requests) == len(rubric["items"])
+    assert requests[0]["input"][0] == {"role": "user", "content": content}
+    assert all((request["instructions"], request["input"][0]) == (requests[0]["instructions"], requests[0]["input"][0]) for request in requests)
+    for request, question in zip(requests, questions):
+        assert set(request) == {"model", "instructions", "input", "text", "reasoning", "max_output_tokens", "store"}
+        assert (request["reasoning"], request["max_output_tokens"], request["store"]) == ({"effort": "low"}, 64, False)
+        assert question["instructions"] in request["input"][1]["content"]
+        text_format = request["text"]["format"]
+        assert (text_format["type"], text_format["name"], text_format["strict"]) == ("json_schema", "rubric_answer", True)
+        assert text_format["schema"]["properties"]["answer"] == answer_schema(question)
+
+
+def test_responses_judge_grades_each_item_on_the_local_server(tmp_path, llama_server):
+    store, ledger, run, result = grade_check_pack(tmp_path, responses_judge(llama_server.base_url), 0)
+    _, rubric, _ = check_pack()
+    questions = {question["name"]: question for question in decisions_questions(rubric)}
+    assert result.status == "completed", result.error
+    assert result.metadata["endpoint"] == "responses" and result.metadata["adapter_revision"] == JUDGE_ADAPTER_REVISION
+    assert result.usage["requests"] == len(rubric["items"]) == len(result.metadata["reservation_ids"])
+    for name, raw in result.raw_response["items"].items():
+        assert (raw["object"], raw["status"]) == ("response", "completed")
+        assert result.scores[name] == parse_structured_answer(raw, questions[name], "responses")
+    assert result.metadata["api_cost_usd"] == 0 and result.metadata["compute_cost_usd"] is None
+    assert ledger.campaign_summary(run["campaign_id"])["uncertain_usd"] == 0
+
+
+def test_priced_responses_judge_settles_reported_usage(tmp_path, llama_server):
+    # llama-server 对共享前缀的后续 item 报告 cached_tokens，所以 profile 声明 cached input 价格
+    profile = responses_judge(llama_server.base_url, id="priced-responses-judge", input_price_per_million=1.0, output_price_per_million=2.0,
+                              metadata={**RESPONSES.metadata, "bounded_request": True, "cached_input_price_per_million": 0.5})
+    store, ledger, run, result = grade_check_pack(tmp_path, profile, 0.02)
+    assert result.status == "completed", result.error
+    item_costs = [reported_cost(profile, usage) for usage in result.usage["items"].values()]
+    assert all(cost > 0 for cost in item_costs)
+    assert result.metadata["api_cost_usd"] == pytest.approx(sum(item_costs))
+    summary = ledger.campaign_summary(run["campaign_id"])
+    assert summary["spent_usd"] == pytest.approx(sum(item_costs), abs=1e-12) and summary["uncertain_usd"] == 0
+
+
+def test_responses_answer_cut_at_the_output_limit_is_unavailable(tmp_path, llama_server):
+    # llama-server 在达到 max_output_tokens 时仍报告 status completed；截断的回答不是 JSON，grade 不可用，费用照常结算
+    profile = responses_judge(llama_server.base_url, metadata={**RESPONSES.metadata, "max_output_tokens": 4})
+    store, ledger, run, result = grade_check_pack(tmp_path, profile, 0)
+    assert result.status == "unavailable" and result.scores["composite"] is None
+    assert result.usage["requests"] == 2 and all(usage["output_tokens"] == 4 for usage in result.usage["items"].values())
+    assert "names_server" in result.error and "clarity" in result.error
+    with store.connection() as conn:
+        assert {row[0] for row in conn.execute("SELECT status FROM reservations")} == {"settled"}
 
 
 def test_recorded_local_structured_answers_parse_as_recorded():
@@ -120,14 +200,14 @@ def test_recorded_local_structured_answers_parse_as_recorded():
         assert record["metadata"]["cost_basis"] == "local API charge; compute unmeasured"
         assert record["usage"]["requests"] == len(rubric["items"])
         for name, raw in record["raw_response"]["items"].items():
-            assert parse_structured_answer(raw, questions[name]) == pytest.approx(record["scores"][name])
+            assert parse_structured_answer(raw, questions[name], "chat") == pytest.approx(record["scores"][name])
 
 
 @pytest.mark.parametrize("answer, kind", [("2.0", "score"), ("true", "score"), ("4", "score"), ("-1", "score"), ("1.5", "predicate"), ("\"high\"", "predicate")])
 def test_structured_answers_outside_the_schema_are_rejected(answer, kind):
     question = {"type": "score", "levels": [{"label": str(n), "description": "level"} for n in range(4)]} if kind == "score" else {"type": "predicate"}
     with pytest.raises((ValueError, TypeError)):
-        parse_structured_answer({"choices": [{"message": {"content": '{"answer": %s}' % answer}}]}, question)
+        parse_structured_answer({"choices": [{"message": {"content": '{"answer": %s}' % answer}}]}, question, "chat")
 
 
 def test_mapping_fractional_distribution_missing_confidence():
@@ -180,6 +260,7 @@ def test_registered_judge_profiles_pass_validation():
     validate_judge_profile(DECISIONS)
     validate_judge_profile(LOCAL)
     validate_judge_profile(PRICED_LOCAL)
+    validate_judge_profile(RESPONSES)
 
 
 @pytest.mark.parametrize("profile, message", [
@@ -195,6 +276,12 @@ def test_registered_judge_profiles_pass_validation():
     (LOCAL.model_copy(update={"base_url": "http://127.0.0.1:8089"}), "/v1"),
     (LOCAL.model_copy(update={"base_url": "http://judge.example/v1"}), "loopback"),
     (PRICED_LOCAL.model_copy(update={"metadata": {**LOCAL.metadata}}), "bounded_request"),
+    (LOCAL.model_copy(update={"metadata": {**LOCAL.metadata, "endpoint": "completions"}}), "endpoint"),
+    (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "temperature": 0}}), "no temperature or seed"),
+    (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "seed": 0}}), "no temperature or seed"),
+    (RESPONSES.model_copy(update={"metadata": {key: v for key, v in RESPONSES.metadata.items() if key != "reasoning_effort"}}), "reasoning_effort"),
+    (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "reasoning_effort": "maximum"}}), "reasoning_effort"),
+    (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "response_format": "json_object_schema"}}), "response_format json_schema"),
 ])
 def test_incomplete_judge_profiles_are_rejected(profile, message):
     with pytest.raises(ValueError, match=message):

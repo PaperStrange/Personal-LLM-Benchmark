@@ -33,6 +33,15 @@ jobs:
         env:
           HF_HUB_OFFLINE: "0"
         run: uv run python scripts/fetch_test_model.py
+      - name: Cache the local llama-server build
+        uses: actions/cache@v4
+        with:
+          path: |
+            .tools/llama-server/build/bin/llama-server
+            .tools/llama-server/source.sha256
+          key: llama-server-${{ hashFiles('uv.lock', 'scripts/build_llama_server.py') }}
+      - name: Build llama-server for the Responses endpoint tests
+        run: uv run python scripts/build_llama_server.py
       - name: Prepare headless Chromium
         run: uv run playwright install --with-deps chromium
       - name: Prepare the restricted Docker verifier
