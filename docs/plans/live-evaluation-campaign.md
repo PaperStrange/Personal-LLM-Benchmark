@@ -77,7 +77,7 @@ The record is `docs/reviews/review-task-validity-<date>.md`, one per audit date.
 
 ## Budget
 
-The user approved **$11** of OpenAI spend for this iteration on 2026-12-02; the $25 campaign cap remains the per-campaign ceiling. An **iteration ledger** (L-1) holds the $11, records the probe spend, and keeps **$0.50 unallocatable** as margin for Agents spend overruns. Every campaign with a paid profile, in the CLI, the browser or a live test, reserves its full budget from the iteration ledger at creation and is refused when the remainder cannot cover it; closing a campaign returns its unspent and unreserved amount. Worst-case figures use the Standard prices read on 2026-12-02, the candidate bound in `engine.py:65-72`, and the judge bound `max_request_cost_usd` = $0.0164 (`judges.py:236`).
+The user approved **$11** of OpenAI spend for this iteration on 2026-12-02 and raised it to **$30** on 2026-12-06 for judge qualification through the relay (D24); the $25 campaign cap remains the per-campaign ceiling. An **iteration ledger** (L-1) holds the $11, records the probe spend, and keeps **$0.50 unallocatable** as margin for Agents spend overruns. Every campaign with a paid profile, in the CLI, the browser or a live test, reserves its full budget from the iteration ledger at creation and is refused when the remainder cannot cover it; closing a campaign returns its unspent and unreserved amount. Worst-case figures use the Standard prices read on 2026-12-02, the candidate bound in `engine.py:65-72`, and the judge bound `max_request_cost_usd` = $0.0164 (`judges.py:236`).
 
 | Allocation | Worst case | Campaign budget |
 |---|---|---|
@@ -337,6 +337,9 @@ Acceptance: CI green on every job that has its prerequisites, with the skipped l
 | D21 | Judges for the private packs (Y2) | open until Y2 starts; estimated qualification cost on the private packs: `gpt-6-luna` about $0.20, `gpt-6-sol` about $5, `gpt-6-astra` over $20 |
 | D22 | The organization's data-sharing level (Build or Launch and Grow) | open; reported by the owner from OpenAI's data sharing settings page |
 | D23 | Third-party relay `api.mengluo.win` | decided 2026-12-06: public material only; a separate provider and cohort (`<model>-mengluo`); cost bounds at OpenAI list prices for Astra and Sol and 2.5× for Luna; spend reconciled against the relay balance after each campaign (Budget, "Third-party relay") |
+| D24 | Iteration cap for M1 through the relay | decided 2026-12-06: the owner raised the approval from $11 to $30 (`llm-bench ledger raise-cap`); each judge's development set runs first and its measured cost is reported before the held-out set |
+| D25 | Luna judge through the relay | decided 2026-12-06: the relay does not serve `/v1/decisions` (404, no charge), so M1 qualifies `gpt-6-luna-structured-mengluo` on the Responses endpoint; `gpt-6-luna-decisions` waits for credit on the owner's OpenAI account |
+| D26 | Independent authors | decided 2026-12-06: fresh helper agents, started without this conversation and told to read only the task, its sources and the answer key, write the held-out controls and perform the two T1 task-validity audits |
 
 ## Limits
 

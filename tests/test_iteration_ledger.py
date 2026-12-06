@@ -50,6 +50,25 @@ def test_initialize_is_idempotent_and_refuses_other_limits(tmp_path):
             IterationLedger(tmp_path / f"other-{cap}-{margin}.sqlite").initialize(cap, margin)
 
 
+def test_raising_the_cap_adds_to_what_can_be_allocated(tmp_path):
+    ledger = iteration(tmp_path)
+    ledger.allocate("a" * 32, 10.5, tmp_path)
+    with pytest.raises(BudgetExceeded, match="unallocated"):
+        ledger.allocate("b" * 32, 1.0, tmp_path)
+    for cap, approval, message in [(11.0, "owner", "must exceed"), (10.0, "owner", "must exceed"), (30.0, " ", "approval note")]:
+        with pytest.raises(ValueError, match=message):
+            ledger.raise_cap(cap, approval)
+    ledger.raise_cap(30.0, "owner, 2026-12-06")
+    ledger.allocate("b" * 32, 19.0, tmp_path)
+    status = ledger.status()
+    assert (status["cap_usd"], status["margin_usd"], status["available_usd"]) == (30.0, 0.5, 0)
+    assert [(change["previous_usd"], change["cap_usd"], change["approval"]) for change in status["cap_changes"]] == [(11.0, 30.0, "owner, 2026-12-06")]
+    # init 仍然只接受同一组上限与 margin：提高后的上限是现在的上限
+    ledger.initialize(30.0, 0.5)
+    with pytest.raises(ValueError, match="different cap"):
+        ledger.initialize(11.0, 0.5)
+
+
 def test_uninitialized_ledger_refuses_every_operation(tmp_path):
     ledger = IterationLedger(tmp_path / "empty.sqlite")
     with pytest.raises(ValueError, match="not initialized"):

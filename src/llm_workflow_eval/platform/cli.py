@@ -62,7 +62,10 @@ def parser() -> argparse.ArgumentParser:
     external.add_argument("--evidence", required=True, help="Path or reference to the record of that spend")
     close = actions.add_parser("close", help="Close a campaign and return its unspent, unreserved amount")
     close.add_argument("campaign_id")
-    actions.add_parser("status", help="Show the cap, margin, external spend, allocations and complimentary tokens per UTC day")
+    raised = actions.add_parser("raise-cap", help="Raise the iteration cap after the owner approves a higher amount")
+    raised.add_argument("--cap", type=float, required=True)
+    raised.add_argument("--approval", required=True, help="Who approved the new cap and when")
+    actions.add_parser("status", help="Show the cap, margin, external spend, allocations, cap changes and complimentary tokens per UTC day")
     return root
 
 
@@ -77,6 +80,8 @@ def ledger_command(args: argparse.Namespace) -> dict:
         ledger.record_external(args.amount, args.description, args.evidence)
     elif args.action == "close":
         return ledger.close(args.campaign_id)
+    elif args.action == "raise-cap":
+        ledger.raise_cap(args.cap, args.approval)
     return ledger.status()
 
 

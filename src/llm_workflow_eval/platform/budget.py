@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS external_spend (id TEXT PRIMARY KEY, amount_nanos INT
     evidence TEXT NOT NULL, recorded_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS allocations (campaign_id TEXT PRIMARY KEY, data_dir TEXT NOT NULL, amount_nanos INTEGER NOT NULL,
     overrun_nanos INTEGER NOT NULL DEFAULT 0, returned_nanos INTEGER, allocated_at TEXT NOT NULL, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS cap_changes (id TEXT PRIMARY KEY, previous_nanos INTEGER NOT NULL, cap_nanos INTEGER NOT NULL,
+    approval TEXT NOT NULL, recorded_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS token_reservations (reservation_id TEXT PRIMARY KEY, quota TEXT NOT NULL, daily_tokens INTEGER NOT NULL,
     campaign_id TEXT NOT NULL, profile_id TEXT NOT NULL, first_day TEXT NOT NULL, last_day TEXT NOT NULL,
     bound_tokens INTEGER NOT NULL, used_tokens INTEGER, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -158,6 +160,19 @@ class IterationLedger:
                 return
             conn.execute("INSERT INTO iteration VALUES (1,?,?,?)", (cap, margin, utc_now()))
 
+    def raise_cap(self, cap_usd: float, approval: str) -> None:
+        # owner 批准提高迭代上限：只能提高，记录批准说明；margin 不变
+        cap = usd_to_nanos(cap_usd)
+        if not approval.strip():
+            raise ValueError("A cap change requires the owner's approval note")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = self._totals(conn)["cap"]
+            if cap <= previous:
+                raise ValueError(f"The new cap ${nanos_to_usd(cap):.2f} must exceed the current cap ${nanos_to_usd(previous):.2f}")
+            conn.execute("UPDATE iteration SET cap_nanos=? WHERE id=1", (cap,))
+            conn.execute("INSERT INTO cap_changes VALUES (?,?,?,?,?)", (new_id(), previous, cap, approval, utc_now()))
+
     def _totals(self, conn: sqlite3.Connection) -> dict[str, int]:
         iteration = conn.execute("SELECT cap_nanos, margin_nanos FROM iteration WHERE id=1").fetchone()
         if iteration is None:
@@ -176,10 +191,13 @@ class IterationLedger:
             allocations = [dict(row) for row in conn.execute("SELECT * FROM allocations ORDER BY allocated_at, campaign_id")]
             tokens = [dict(row) for row in conn.execute(f"SELECT quota, daily_tokens, first_day, last_day, status, {COUNTED_TOKENS} AS counted "
                                                         "FROM token_reservations")]
+            changes = [{"previous_usd": nanos_to_usd(row["previous_nanos"]), "cap_usd": nanos_to_usd(row["cap_nanos"]),
+                        "approval": row["approval"], "recorded_at": row["recorded_at"]}
+                       for row in conn.execute("SELECT * FROM cap_changes ORDER BY recorded_at, id")]
         usd = {f"{name}_usd": nanos_to_usd(value) for name, value in totals.items()}
         return {**usd, "margin_exhausted": totals["margin_remaining"] <= 0,
                 "external_spend": [{**row, "amount_usd": nanos_to_usd(row.pop("amount_nanos"))} for row in external],
-                "allocations": allocations, "complimentary": complimentary_days(tokens)}
+                "allocations": allocations, "complimentary": complimentary_days(tokens), "cap_changes": changes}
 
     def record_external(self, amount_usd: float, description: str, evidence: str) -> str:
         # 在平台 campaign ledger 之外发生的花费（probe 脚本），带说明与证据路径
