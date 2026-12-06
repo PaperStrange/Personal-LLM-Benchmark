@@ -102,6 +102,13 @@ Agents hosted-container charges are not reported by any API field. No hosted-con
 - **Decisions endpoint.** The help article names models, and it does not say whether Decisions requests draw on the quota; until the provider dashboard shows a Decisions request as complimentary, `gpt-6-luna-decisions` reserves and settles at list price (about $0.0009 per T1 grade), and judge validation refuses complimentary settings on a Decisions profile.
 - **Pacing.** Work on complimentary tokens is paced by the daily quota: a qualification or campaign round that does not fit the remaining quota waits for the next 00:00 UTC reset. Qualifying both structured judges on `t1` takes about 3.7 million tokens (37 grades each at about 50,000), about 4 days of quota at the Launch level and about 15 at the Build level; each judge's development set runs first, and its held-out set runs only when the development checks pass.
 
+**Third-party relay** (D23, decided 2026-12-06). The owner supplied a key for the OpenAI-compatible relay at `api.mengluo.win`, stored as a proxy-injected credential for that host. The relay's model list names `sub2api`, software that serves API requests from chat subscription accounts, as the owner of every model, and its public settings enable no privacy policy or user agreement. Rules:
+
+- Only public material goes through the relay: T1, its controls, Campaign 1 and `t1-large-v1`. The private RawFlow packs never do.
+- Relay profiles form a separate provider, named `<model>-mengluo`, with their own cohort; reports state that the model identity is the relay's claim, and relay results are never pooled with results from OpenAI's own API.
+- Each request's cost bound uses OpenAI's Standard list prices for `gpt-6-astra` and `gpt-6-sol`, which the relay undercuts (0.78× and 0.75× on the probe), and 2.5× the list prices for `gpt-6-luna` ($0.25 input, $1.25 output per million tokens), which the relay charged 2.1× ([relay probe](../../results/live-probes-2026-12-06/README.md)). Relay profiles declare no complimentary settings.
+- The relay reports the key's balance (`/api/usage/token/`). After each campaign, the ledger's recorded spend is compared with the change in that balance, and the difference is recorded in the iteration ledger, which caps relay spend with the rest of the iteration's $11.
+
 ## Deliverables
 
 ```mermaid
@@ -329,6 +336,7 @@ Acceptance: CI green on every job that has its prerequisites, with the skipped l
 | D20 | Change-review answer key after the Y1 v2 runs | decided 2026-12-04: the untested `engineForVersion` rejection cases become required item C3; the timing assumption in the server test's revoke and shutdown checks is a valid extra finding, neither required nor penalized (`rawflow-change-review-v3`) |
 | D21 | Judges for the private packs (Y2) | open until Y2 starts; estimated qualification cost on the private packs: `gpt-6-luna` about $0.20, `gpt-6-sol` about $5, `gpt-6-astra` over $20 |
 | D22 | The organization's data-sharing level (Build or Launch and Grow) | open; reported by the owner from OpenAI's data sharing settings page |
+| D23 | Third-party relay `api.mengluo.win` | decided 2026-12-06: public material only; a separate provider and cohort (`<model>-mengluo`); cost bounds at OpenAI list prices for Astra and Sol and 2.5× for Luna; spend reconciled against the relay balance after each campaign (Budget, "Third-party relay") |
 
 ## Limits
 

@@ -47,6 +47,10 @@ The structured judge adapter on the Responses endpoint runs in tests against `ll
 
 Result in this workspace with Chromium, the local model and `llama-server` required: **209 passed, 11 skipped** (the five Docker verifier tests, three OpenAI live tests, two Qwen judge tests and the dataset download test). CI at commit `f88325d` (GitHub Actions job 145579702865) passed every step, **214 passed, 6 skipped**; its uncached `llama-server` build took 4.5 minutes, and later runs restore it from the cache.
 
+## Daily token guard — 2026-12-06
+
+The iteration ledger's token guard runs in tests on real SQLite files (holds, settlement, release, uncertain requests, a request whose window crosses 00:00 UTC, conflicting daily quotas, a report above the held tokens) and on both local servers: a complimentary candidate run through the service on `llama-cpp-python` and a complimentary judge grade on `llama-server`, each settled at $0 with the reported tokens and its list price, and a judge request larger than the day's remaining quota refused before any request. An existing iteration ledger file opens with the new table and keeps its records. Result in this workspace with Chromium, the local model and `llama-server` required: **224 passed, 11 skipped**. CI at commit `2a13c8c` (GitHub Actions job 145939409213) passed every step, **229 passed, 6 skipped**.
+
 ## Live checks of the live evaluation iteration
 
 Real provider calls made while delivering the [live evaluation plan](plans/live-evaluation-campaign.md); each row names its evidence. Spend is settled in the application ledger unless stated otherwise.
