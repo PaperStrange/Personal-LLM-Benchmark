@@ -30,7 +30,7 @@ Live steps wait for the account credit. Each structured judge's first live grade
 
 ## Working notes
 
-- The environment's setup script runs `uv sync --locked --python 3.12 --group dev` and `scripts/fetch_test_model.py` (replaced 2026-12-05; the earlier script changed into the removed `dashboard/` folder). It does not build `llama-server`: a session that runs the judge tests runs `uv run python scripts/build_llama_server.py` first (about 2.5 minutes here).
+- The environment's setup script runs `uv sync --locked --python 3.12 --group dev`, `scripts/fetch_test_model.py` and `scripts/build_llama_server.py` (replaced 2026-12-05, the build step saved by the owner; the earlier script changed into the removed `dashboard/` folder). The build adds about 2.5 minutes to a fresh container's start.
 - Tests: `uv run python scripts/fetch_test_model.py` and `uv run python scripts/build_llama_server.py`, then `TMPDIR=$PWD/.scratch/tmp uv run pytest tests -q -p no:cacheprovider --basetemp=.scratch/pytest`; Chromium at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome` via `LLM_BENCH_CHROMIUM`.
 - `.bench-data/` (gitignored) holds profiles, registered packs, private pack sources and run records; private material never enters this repository.
 - Rules for code and text: the owner's AGENTS.md, attached by the owner at the start of a session; it is not in this repository, so a new session asks for it when it is missing.
