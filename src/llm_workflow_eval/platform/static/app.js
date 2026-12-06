@@ -102,6 +102,7 @@ if (runRoot) {
         const tokens = value => typeof value === 'number' ? value.toLocaleString() : 'unknown';
         usage.append(node('span', `${tokens(record.input_tokens)} in / ${tokens(record.output_tokens)} out`));
         usage.append(node('small', `${typeof record.wall_time_s === 'number' ? `${record.wall_time_s.toFixed(2)}s` : 'Latency unrecorded'} · API ${money(record.api_cost_usd)}`));
+        if (typeof record.list_price_usd === 'number') usage.append(node('small', `Complimentary tokens · list price ${money(record.list_price_usd)}`));
         if (record.compute_cost_usd == null) usage.append(node('small', 'Compute cost unmeasured'));
         usage.append(details('Usage details', record));
       } else usage.append(node('span', 'Unrecorded'));

@@ -5,11 +5,11 @@ from pathlib import Path
 import openai
 import pytest
 
-from llm_workflow_eval.platform.budget import BudgetExceeded, BudgetLedger
+from llm_workflow_eval.platform.budget import BudgetExceeded, BudgetLedger, IterationLedger, complimentary_basis
 from llm_workflow_eval.platform.contracts import ProviderProfile, RunConfig
 from llm_workflow_eval.platform.judges import (JUDGE_ADAPTER_REVISION, GRADING_INSTRUCTIONS, cost_basis, decisions_questions,
                                                grade_output, judge_input, parse_decisions, parse_structured_answer, reported_cost,
-                                               structured_request, validate_judge_profile, validate_judge_rubric)
+                                               reported_tokens, structured_request, validate_judge_profile, validate_judge_rubric)
 from llm_workflow_eval.platform.packs import fixture_sources, load_rubric, numbered_source, t1_gate
 from llm_workflow_eval.platform.storage import Store
 from tests.conftest import TEST_PACK, responses_judge
@@ -44,11 +44,27 @@ def records(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def campaign(tmp_path: Path, budget: float) -> tuple[Store, BudgetLedger, dict, object]:
+def campaign(tmp_path: Path, budget: float, iteration: IterationLedger | None = None) -> tuple[Store, BudgetLedger, dict, object]:
+    # 给定 iteration ledger 时，campaign 从中分配其预算
     store = Store(tmp_path / "data")
     run = store.create_run(RunConfig(pack_id="t1", provider_id="authored-control", repeats=1, budget_usd=budget))
+    if iteration is not None:
+        iteration.allocate(run["campaign_id"], budget, store.root)
     attempt = store.create_attempt(run["id"], "grounded")
-    return store, BudgetLedger(store), run, attempt
+    return store, BudgetLedger(store, iteration=iteration), run, attempt
+
+
+def iteration_ledger(tmp_path: Path) -> IterationLedger:
+    ledger = IterationLedger(tmp_path / "iteration-ledger.sqlite")
+    ledger.initialize(11.0, 0.5)
+    return ledger
+
+
+def complimentary(profile: ProviderProfile, daily_tokens: int) -> ProviderProfile:
+    # 登记价格并声明 complimentary 额度的 profile；价格用于 list price
+    return profile.model_copy(update={"id": f"complimentary-{profile.id}", "input_price_per_million": 1.0, "output_price_per_million": 2.0,
+                                      "metadata": {**profile.metadata, "bounded_request": True, "cached_input_price_per_million": 0.5,
+                                                   "complimentary_quota": "local-sharing", "complimentary_daily_tokens": daily_tokens}})
 
 
 def check_pack() -> tuple[dict, dict, dict[str, str]]:
@@ -61,8 +77,9 @@ def check_pack() -> tuple[dict, dict, dict[str, str]]:
     return manifest, rubric, sources
 
 
-def grade_check_pack(tmp_path: Path, profile: ProviderProfile, budget: float) -> tuple[Store, BudgetLedger, dict, object]:
-    store, ledger, run, attempt = campaign(tmp_path, budget)
+def grade_check_pack(tmp_path: Path, profile: ProviderProfile, budget: float,
+                     iteration: IterationLedger | None = None) -> tuple[Store, BudgetLedger, dict, object]:
+    store, ledger, run, attempt = campaign(tmp_path, budget, iteration)
     manifest, rubric, sources = check_pack()
     candidate = "## Answer\nThe build server is Juniper (notes.txt:2).\n"
     result = grade_output(profile, rubric, {"candidate": candidate, "sources": sources}, ledger=ledger, campaign_id=run["campaign_id"],
@@ -181,6 +198,36 @@ def test_priced_responses_judge_settles_reported_usage(tmp_path, llama_server):
     assert summary["spent_usd"] == pytest.approx(sum(item_costs), abs=1e-12) and summary["uncertain_usd"] == 0
 
 
+def test_complimentary_judge_settles_at_zero_with_its_list_price(tmp_path, llama_server):
+    iteration = iteration_ledger(tmp_path)
+    profile = complimentary(responses_judge(llama_server.base_url), 100_000)
+    store, ledger, run, result = grade_check_pack(tmp_path, profile, 0.01, iteration)
+    assert result.status == "completed", result.error
+    usages = list(result.usage["items"].values())
+    list_price = sum(reported_cost(profile, usage) for usage in usages)
+    assert list_price > 0 and result.metadata["api_cost_usd"] == 0
+    assert result.metadata["list_price_usd"] == pytest.approx(list_price)
+    assert result.metadata["cost_basis"] == complimentary_basis(result.metadata["list_price_usd"])
+    assert ledger.campaign_summary(run["campaign_id"])["spent_usd"] == 0
+    (entry,) = iteration.status()["complimentary"]
+    assert (entry["quota"], entry["settled_tokens"], entry["held_tokens"]) == ("local-sharing", sum(reported_tokens(usage) for usage in usages), 0)
+
+
+def test_judge_request_past_the_daily_quota_is_never_sent(tmp_path):
+    # 可用额度 8,100（9,000 的 90 %）小于一个请求的上限 8,192 + 64：第一个 item 发送前拒绝；端口 9 上没有服务
+    iteration = iteration_ledger(tmp_path)
+    store, ledger, run, attempt = campaign(tmp_path, 0.01, iteration)
+    manifest, rubric, sources = check_pack()
+    candidate = "## Answer\nThe build server is Juniper (notes.txt:2).\n"
+    with pytest.raises(BudgetExceeded, match="waits for the quota reset"):
+        grade_output(complimentary(RESPONSES, 9_000), rubric, {"candidate": candidate, "sources": sources}, ledger=ledger,
+                     campaign_id=run["campaign_id"], attempt_id=attempt.id, rollout_id=attempt.rollout_id, timeout=120,
+                     gate_result=t1_gate(candidate, sources=sources, manifest=manifest))
+    with store.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 0
+    assert iteration.status()["complimentary"] == []
+
+
 def test_responses_answer_cut_at_the_output_limit_is_unavailable(tmp_path, llama_server):
     # llama-server 在达到 max_output_tokens 时仍报告 status completed；截断的回答不是 JSON，grade 不可用，费用照常结算
     profile = responses_judge(llama_server.base_url, metadata={**RESPONSES.metadata, "max_output_tokens": 4})
@@ -282,6 +329,9 @@ def test_registered_judge_profiles_pass_validation():
     (RESPONSES.model_copy(update={"metadata": {key: v for key, v in RESPONSES.metadata.items() if key != "reasoning_effort"}}), "reasoning_effort"),
     (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "reasoning_effort": "maximum"}}), "reasoning_effort"),
     (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "response_format": "json_object_schema"}}), "response_format json_schema"),
+    (DECISIONS.model_copy(update={"metadata": {**DECISIONS.metadata, "complimentary_quota": "sharing-project",
+                                               "complimentary_daily_tokens": 250_000}}), "Decisions adapter"),
+    (RESPONSES.model_copy(update={"metadata": {**RESPONSES.metadata, "complimentary_quota": "sharing-project"}}), "complimentary_daily_tokens"),
 ])
 def test_incomplete_judge_profiles_are_rejected(profile, message):
     with pytest.raises(ValueError, match=message):

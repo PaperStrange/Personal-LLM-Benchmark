@@ -62,7 +62,7 @@ def parser() -> argparse.ArgumentParser:
     external.add_argument("--evidence", required=True, help="Path or reference to the record of that spend")
     close = actions.add_parser("close", help="Close a campaign and return its unspent, unreserved amount")
     close.add_argument("campaign_id")
-    actions.add_parser("status", help="Show the cap, margin, external spend and allocations")
+    actions.add_parser("status", help="Show the cap, margin, external spend, allocations and complimentary tokens per UTC day")
     return root
 
 

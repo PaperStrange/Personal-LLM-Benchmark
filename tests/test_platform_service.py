@@ -136,6 +136,27 @@ def test_judged_run_with_a_responses_judge(tmp_path, local_model, llama_server):
     assert reservation_count(service, "judge") == 1
 
 
+def test_complimentary_candidate_settles_at_zero_with_its_list_price(tmp_path, local_model):
+    # 声明 complimentary 额度的本地候选 profile：金额预留为 0，token 在 iteration ledger 预留并按报告的数量结算
+    ledger = iteration_ledger(tmp_path)
+    profile = local_profile(local_model.base_url, id="complimentary-smollm2", input_price_per_million=1.0, output_price_per_million=2.0,
+                            metadata={"temperature": 0, "seed": 0, "bounded_request": True, "complimentary_quota": "local-sharing",
+                                      "complimentary_daily_tokens": 100_000})
+    service = BenchmarkService(tmp_path / "data", profiles=[profile.model_dump(mode="json")], iteration=ledger)
+    service.prepare(manifest=TEST_PACK)
+    run = service.start(run_request("local-model-check", 1, provider_id=profile.id, budget_usd=0.01), background=False)
+    assert run["status"] == "completed"
+    (attempt,) = run["attempts"]
+    usage = attempt["usage"]
+    tokens = sum(entry["input_tokens"] + (entry.get("input_tokens_cache_read") or 0) + (entry.get("input_tokens_cache_write") or 0)
+                 + entry["output_tokens"] for entry in usage["provider_usage"])
+    assert usage["api_cost_usd"] == 0 and usage["list_price_usd"] > 0
+    assert usage["cost_basis"] == f"complimentary (data sharing); list price ${usage['list_price_usd']:.6f}"
+    (entry,) = ledger.status()["complimentary"]
+    assert (entry["quota"], entry["settled_tokens"], entry["held_tokens"]) == ("local-sharing", tokens, 0)
+    assert service.ledger.campaign_summary(run["campaign_id"])["spent_usd"] == 0
+
+
 def test_judge_budget_stop_is_administrative(tmp_path, local_model):
     # 已登记价格的 judge 一个请求的上限为 (8192 + 16) / 1e6 = $0.008208；campaign 预算 $0.005 不足以覆盖，
     # run 在第一个 rollout 后以 budget_stopped 停止

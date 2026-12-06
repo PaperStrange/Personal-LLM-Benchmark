@@ -6,6 +6,7 @@ import os
 from functools import partial
 from typing import Any
 
+from .budget import BudgetExceeded, TokenRequest, complimentary_basis, complimentary_quota
 from .contracts import JudgeResult
 
 # judge input 布局或请求格式改变时递增；写入每个 grade，并进入带 judge 的 run cohort
@@ -289,6 +290,10 @@ def validate_judge_profile(profile: Any) -> None:
             raise ValueError(f"Judge profile {profile.id} requires an integer metadata.seed")
         if profile.metadata.get("response_format") not in ("json_schema", "json_object_schema"):
             raise ValueError(f"Judge profile {profile.id} requires metadata.response_format json_schema or json_object_schema")
+    # Decisions 请求是否计入 complimentary 额度未知：Decisions profile 按 list price 预留与结算
+    if complimentary_quota(profile) and adapter == "decisions":
+        raise ValueError(f"Judge profile {profile.id} uses the Decisions adapter, which is not known to draw on the complimentary "
+                         "quota; remove metadata.complimentary_quota and metadata.complimentary_daily_tokens")
     if adapter == "structured" and endpoint(profile) == "responses":
         if "temperature" in profile.metadata or "seed" in profile.metadata:
             raise ValueError(f"Judge profile {profile.id} uses the responses endpoint, which sends no temperature or seed; "
@@ -314,17 +319,25 @@ def validate_judge_profile(profile: Any) -> None:
                 raise ValueError("Decisions request cost bound cannot cover the registered input/cache limit")
 
 
+def _token_count(value: Any) -> int:
+    count = _number(value, 0, 1_000_000_000)
+    if not count.is_integer():
+        raise ValueError("Token counters must be nonnegative integers")
+    return int(count)
+
+
+def reported_tokens(usage: dict) -> int:
+    # 计入 complimentary 额度的 token：报告的输入总数（含 cache 读写）加输出（含 reasoning）
+    return _token_count(usage.get("input_tokens")) + _token_count(usage.get("output_tokens"))
+
+
 def reported_cost(profile: Any, usage: dict) -> float:
     """Price provider usage without inventing absent cache rates or token counts.
 
     Cache rates are total per-token rates, not surcharges. OpenAI's reported
     input total already includes both cached reads and cache writes.
     """
-    def tokens(value: Any) -> int:
-        count = _number(value, 0, 1_000_000_000)
-        if not count.is_integer():
-            raise ValueError("Token counters must be nonnegative integers")
-        return int(count)
+    tokens = _token_count
     input_tokens = tokens(usage.get("input_tokens"))
     output_tokens = tokens(usage.get("output_tokens"))
     details = usage.get("input_tokens_details", {})
@@ -344,13 +357,13 @@ def reported_cost(profile: Any, usage: dict) -> float:
     return cost / 1_000_000
 
 
-def _send(profile: Any, ledger: Any, request: Any, *, bound: float, normalize: Any, campaign_id: str, attempt_id: str,
-          rollout_id: str, adapter: str) -> tuple[dict, dict, float | None, str, str | None]:
+def _send(profile: Any, ledger: Any, request: Any, *, bound: float, tokens: TokenRequest | None, normalize: Any, campaign_id: str,
+          attempt_id: str, rollout_id: str, adapter: str) -> tuple[dict, dict, float | None, str, str | None]:
     # 一个 judge 请求：预留 → 标记已发送 → 调用 → 按 provider usage 结算
-    # 返回 (response, usage, 费用, reservation, 定价错误)；无法定价时 reservation 记为 uncertain，费用为 None
-    from .budget import BudgetExceeded
-    reservation = ledger.reserve(campaign_id, bound, kind="judge", attempt_id=attempt_id,
-                                 metadata={"adapter": adapter, "profile_id": profile.id, "rollout_id": rollout_id})
+    # 返回 (response, usage, list price, reservation, 定价错误)；无法定价时 reservation 记为 uncertain，list price 为 None
+    # complimentary 请求（tokens）预留 token 上限而不预留金额，以 $0 与报告的 token 数结算
+    reservation = ledger.reserve(campaign_id, 0.0 if tokens else bound, kind="judge", attempt_id=attempt_id,
+                                 metadata={"adapter": adapter, "profile_id": profile.id, "rollout_id": rollout_id}, tokens=tokens)
     dispatched = accounted = False
     try:
         ledger.mark_dispatched(reservation)
@@ -358,10 +371,12 @@ def _send(profile: Any, ledger: Any, request: Any, *, bound: float, normalize: A
         raw = _dump(request())
         usage = normalize(raw)
         cost: float | None = 0.0
+        used = None
         error = None
         if profile.paid:
             try:
                 cost = reported_cost(profile, usage)
+                used = reported_tokens(usage) if tokens else None
             except (ValueError, TypeError) as exc:
                 cost, error = None, f"Judge usage cannot be priced exactly: {exc}"
         if cost is None:
@@ -369,7 +384,7 @@ def _send(profile: Any, ledger: Any, request: Any, *, bound: float, normalize: A
             accounted = True
         else:
             try:
-                ledger.settle(reservation, cost)
+                ledger.settle(reservation, 0.0 if tokens else cost, tokens=used)
             except BudgetExceeded:
                 # 超出预留的结算在抛出前已记录实际费用，不再改写为 uncertain
                 accounted = True
@@ -422,6 +437,9 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
         bound = (profile.max_input_tokens * max(input_rates) + output_bound * profile.output_price_per_million) / 1_000_000
     else:
         bound = 0.0
+    quota = complimentary_quota(profile)
+    # complimentary 请求的 token 上限：登记的输入上限加输出上限；请求可能在 timeout 内任一时刻计入额度
+    tokens = TokenRequest(quota[0], quota[1], profile.id, profile.max_input_tokens + output_bound, timeout) if quota else None
     owned = None
     if client is None:
         from openai import OpenAI
@@ -439,7 +457,7 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
         if adapter == "decisions":
             # 不显式写入 prompt cache；provider 的隐式缓存可能生效，完整 usage 保留用于对账
             raw, usage, cost, reservation, error = _send(profile, ledger, partial(client.decisions.create, **requests[0]),
-                                                         bound=bound, normalize=lambda raw: raw.get("usage", {}), **ids)
+                                                         bound=bound, tokens=None, normalize=lambda raw: raw.get("usage", {}), **ids)
             costs.append(cost)
             reservations.append(reservation)
             pricing += [error] if error else []
@@ -453,7 +471,7 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
             create, normalize = ((client.responses.create, _responses_usage) if kind == "responses"
                                  else (client.chat.completions.create, _chat_usage))
             for item, question, request in zip(rubric["items"], questions, requests):
-                raw, usage, cost, reservation, error = _send(profile, ledger, partial(create, **request), bound=bound,
+                raw, usage, cost, reservation, error = _send(profile, ledger, partial(create, **request), bound=bound, tokens=tokens,
                                                              normalize=normalize, **ids)
                 responses[item["id"]], usages[item["id"]] = raw, usage
                 costs.append(cost)
@@ -478,9 +496,13 @@ def grade_output(profile: Any, rubric: dict, evidence: str | dict, *, ledger: An
     finally:
         if owned is not None:
             owned.close()
+    listed = None if pricing else sum(costs)
     metadata = {**result.metadata, "adapter_revision": JUDGE_ADAPTER_REVISION, "reservation_ids": reservations,
-                "api_cost_usd": None if pricing else sum(costs), "compute_cost_usd": None if profile.kind == "local" else 0,
-                "cost_basis": cost_basis(profile), "gate": gate}
+                "api_cost_usd": None if pricing else (0.0 if quota else listed),
+                "compute_cost_usd": None if profile.kind == "local" else 0,
+                "cost_basis": complimentary_basis(listed) if quota else cost_basis(profile), "gate": gate}
+    if quota:
+        metadata.update(list_price_usd=listed, complimentary_quota=quota[0])
     update: dict[str, Any] = {"judge_id": profile.id, "metadata": metadata}
     if pricing:
         metadata["accounting_status"] = "uncertain"

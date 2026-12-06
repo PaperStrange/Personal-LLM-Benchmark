@@ -22,8 +22,9 @@ from inspect_ai.hooks import Hooks, hooks
 from inspect_ai.model import GenerateConfig, get_model
 from inspect_ai.util import LimitExceededError
 
+from .budget import TokenRequest, complimentary_basis, complimentary_quota
 from .contracts import ProviderProfile, RunConfig
-from .judges import cost_basis, price_source, reported_cost
+from .judges import cost_basis, price_source, reported_cost, reported_tokens
 
 
 @dataclass
@@ -63,6 +64,7 @@ def request_bound(profile: ProviderProfile, config: RunConfig) -> float:
         raise ValueError("paid profile must declare bounded_request after verifying provider limits")
     if profile.kind == "api":
         price_source(profile)
+    complimentary_quota(profile)
     input_rates = [profile.input_price_per_million]
     for field in ("cached_input_price_per_million", "cache_write_price_per_million"):
         if field in profile.metadata:
@@ -108,8 +110,12 @@ class CampaignBudgetHook(Hooks):
             if len(encoded) + 256 > ctx.profile.max_input_tokens:
                 _stop(ctx, "Input exceeds the registered conservative token bound", "infrastructure_failure")
             amount = request_bound(ctx.profile, ctx.config)
-            reservation = ctx.ledger.reserve(ctx.campaign_id, amount, kind="candidate", attempt_id=ctx.attempt_id,
-                                             metadata={"model": ctx.profile.model, "max_tokens": ctx.config.max_tokens})
+            # complimentary 请求预留 token 上限（输入上限加 max_tokens）而不预留金额
+            quota = complimentary_quota(ctx.profile)
+            tokens = (TokenRequest(quota[0], quota[1], ctx.profile.id, ctx.profile.max_input_tokens + ctx.config.max_tokens,
+                                   ctx.config.timeout_seconds) if quota else None)
+            reservation = ctx.ledger.reserve(ctx.campaign_id, 0.0 if quota else amount, kind="candidate", attempt_id=ctx.attempt_id,
+                                             metadata={"model": ctx.profile.model, "max_tokens": ctx.config.max_tokens}, tokens=tokens)
             ctx.reservation = reservation
             ctx.reservations.append(reservation)
             # Mark before returning to Inspect. If transport outcome is unknown
@@ -140,6 +146,8 @@ class CampaignBudgetHook(Hooks):
                 _stop(ctx, "Provider usage arrived without a reservation")
             usage = data.usage.model_dump(mode="json")
             ctx.usage.setdefault("provider_usage", []).append(usage)
+            quota = complimentary_quota(ctx.profile)
+            used = None
             if not ctx.profile.paid:
                 cost = 0.0
             else:
@@ -148,16 +156,23 @@ class CampaignBudgetHook(Hooks):
                 # inclusive input total, so normalize without double-counting.
                 cached = usage.get("input_tokens_cache_read") or 0
                 written = usage.get("input_tokens_cache_write") or 0
-                cost = reported_cost(ctx.profile, {"input_tokens": usage["input_tokens"] + cached + written,
-                    "output_tokens": usage["output_tokens"],
-                    "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written}})
-            ctx.ledger.settle(ctx.reservation, cost)
+                inclusive = {"input_tokens": usage["input_tokens"] + cached + written, "output_tokens": usage["output_tokens"],
+                             "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written}}
+                cost = reported_cost(ctx.profile, inclusive)
+                used = reported_tokens(inclusive) if quota else None
+            # complimentary 请求以 $0 与报告的 token 数结算；list price 只作记录
+            ctx.ledger.settle(ctx.reservation, 0.0 if quota else cost, tokens=used)
             ctx.reservation = None
             for key in ("input_tokens", "output_tokens", "total_tokens"):
                 ctx.usage[key] = ctx.usage.get(key, 0) + (usage.get(key) or 0)
-            ctx.usage["api_cost_usd"] = ctx.usage.get("api_cost_usd", 0) + cost
+            ctx.usage["api_cost_usd"] = ctx.usage.get("api_cost_usd", 0) + (0.0 if quota else cost)
             ctx.usage["compute_cost_usd"] = None
-            ctx.usage["cost_basis"] = cost_basis(ctx.profile)
+            if quota:
+                ctx.usage["list_price_usd"] = ctx.usage.get("list_price_usd", 0) + cost
+                ctx.usage["complimentary_quota"] = quota[0]
+                ctx.usage["cost_basis"] = complimentary_basis(ctx.usage["list_price_usd"])
+            else:
+                ctx.usage["cost_basis"] = cost_basis(ctx.profile)
         except LimitExceededError:
             raise
         except Exception as exc:
