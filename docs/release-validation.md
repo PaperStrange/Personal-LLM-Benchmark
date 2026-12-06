@@ -41,6 +41,12 @@ Result in this workspace with Chromium and the local model required, before the 
 
 CI at commit `9129382` (GitHub Actions job 144474034871, 2026-12-03) passed every step: the suite with Chromium, the local model and Docker required, **203 passed, 6 skipped** (the three OpenAI live tests, the two Qwen judge tests and the dataset download test, which then ran in its own network step and passed); the wheel installed outside the checkout ran a local-model evaluation and round-tripped the committed live bundle. The skipped tests are five Docker verifier tests (no Docker daemon here; CI runs them), three OpenAI live tests and two tests that need the Qwen2.5-7B judge server (all five passed in this workspace on 2026-12-03 with their environment, see below), and the dataset download test, which passed here with `LLM_BENCH_NETWORK_TESTS=1`. The earlier sections of this document describe the 2026-12-02 release, whose checks used the simulation provider.
 
+## Responses endpoint judge — 2026-12-05
+
+The structured judge adapter on the Responses endpoint runs in tests against `llama-server`, built by `scripts/build_llama_server.py` from the llama.cpp source inside the locked `llama-cpp-python` 0.3.38 source distribution, serving the same SmolLM2-135M-Instruct model with temperature 0 and seed 0 as server defaults. The tests grade a two-item rubric with one request per item, settle a priced profile at the server's reported usage including cached input tokens, record a reply stopped at 4 output tokens as an unavailable grade with settled reservations, and complete a judged run through the service with the candidate on `llama-cpp-python` and the judge on `llama-server`. `llama-server` reports `completed` for a reply stopped at the output limit, so the adapter's `incomplete` and refusal branches wait for the first live OpenAI grades.
+
+Result in this workspace with Chromium, the local model and `llama-server` required: **209 passed, 11 skipped** (the five Docker verifier tests, three OpenAI live tests, two Qwen judge tests and the dataset download test). CI at commit `f88325d` (GitHub Actions job 145579702865) passed every step, **214 passed, 6 skipped**; its uncached `llama-server` build took 4.5 minutes, and later runs restore it from the cache.
+
 ## Live checks of the live evaluation iteration
 
 Real provider calls made while delivering the [live evaluation plan](plans/live-evaluation-campaign.md); each row names its evidence. Spend is settled in the application ledger unless stated otherwise.
