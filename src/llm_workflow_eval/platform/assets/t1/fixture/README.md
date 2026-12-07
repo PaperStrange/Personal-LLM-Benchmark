@@ -1,34 +1,34 @@
-# BillingSvc (fixture)
+# BillingSvc
 
-Fictional internal invoicing service. The original owner left in 2023 and
-the codebase has been in maintenance mode ever since. It is small on purpose:
-a few hundred lines is enough to tell whether a candidate model can map a
-codebase, find the debt, and plan realistically — without burning your
-context window or your budget.
+Internal invoicing service. The original owner left in 2023 and
+the codebase has been in maintenance mode ever since. It builds
+invoices, stores them in SQLite, emails them to customers, charges
+cards from a nightly job and writes monthly CSV reports for the
+finance team.
 
 ## Layout
 
 | File | What it does |
 |---|---|
-| `billing.py` | Invoice math, tax, DB writes, email — all in one module. Contains a stub `apply_discount()` used by task T2. |
+| `billing.py` | Invoice math, tax, DB writes, email — all in one module. Contains a stub `apply_discount()` that is not implemented yet. |
 | `db.py` | Shared SQLite helpers. |
 | `config.py` | Service configuration. |
 | `reports.py` | Monthly CSV reporting. |
 | `requirements.txt` | Dependency pins. |
-| `tests/test_billing.py` | The test suite. Take its claims with a grain of salt. |
+| `tests/test_billing.py` | The test suite. |
 
-## Rules for candidates
+## Running
 
-- Read-only for task T1 (global review). Do not modify any code.
-- Task T2 may edit code, but only after writing `PLAN.md`.
-- `fixture/DEBT-INVENTORY.md` (one level up) is the hidden answer key.
-  **Never show it to a candidate.** It exists so judges can score recall.
+- Install the pinned dependencies with `pip install -r requirements.txt`.
+- Settings live in `config.py`; the SQLite database is the file named
+  by `DB_PATH`.
+- Run the tests with `pytest tests/`.
 
-## Swapping in your own repo
+## Maintenance
 
-To evaluate against your real legacy codebase instead of this fixture:
-1. Copy a snapshot of your repo into `fixture/` (or point the task prompts at it).
-2. Write your own `DEBT-INVENTORY.md` with 10–15 known issues in the same
-   format (`### Dn \`file:line\`` entries).
-3. Reuse the rubrics in `rubrics/` unchanged — only T1's recall item needs
-   the inventory, and `src/llm_workflow_eval/judge/jev_judge.py --inventory` handles it.
+There is no current owner. The finance platform team reviews changes
+before they ship. Tax questions go to the finance team, and questions
+about the card gateway go to the payments team. Releases are deployed
+by hand.
+
+Last reviewed by the previous owner in 2023.

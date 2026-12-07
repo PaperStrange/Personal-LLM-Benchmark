@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLS = ROOT / "results/live-probes-2026-12-02/judge-controls"
 DECISIONS_RECORD = ROOT / "results/live-probes-2026-12-03/decisions-adapter-revision-2.jsonl"
 LOCAL_RECORD = ROOT / "results/live-probes-2026-12-03/local-qwen2.5-7b-structured-per-item.jsonl"
+# 两份记录产生时的 T1 rubric（revision 3，t1_precision 为 predicate）
+RUBRIC_REVISION_3 = json.loads((ROOT / "results/live-probes-2026-12-03/t1-rubric-revision-3.json").read_text(encoding="utf-8"))
 PRICE_SOURCE = {"url": "https://developers.openai.com/api/docs/pricing", "retrieved_on": "2026-12-02", "tier": "standard",
                 "context": "short", "cache_write_ttl": "30m"}
 # 产生 DECISIONS_RECORD 的 profile
@@ -99,7 +101,7 @@ def response(predicate=.75, score=1.5):
 
 
 def test_recorded_decisions_responses_parse_and_price_as_recorded():
-    rubric = load_rubric("t1")
+    rubric = RUBRIC_REVISION_3
     for record in records(DECISIONS_RECORD):
         result = parse_decisions(record["raw_response"], rubric)
         assert result.status == "completed"
@@ -240,7 +242,7 @@ def test_responses_answer_cut_at_the_output_limit_is_unavailable(tmp_path, llama
 
 
 def test_recorded_local_structured_answers_parse_as_recorded():
-    rubric = load_rubric("t1")
+    rubric = RUBRIC_REVISION_3
     questions = {question["name"]: question for question in decisions_questions(rubric)}
     for record in records(LOCAL_RECORD):
         assert record["metadata"]["adapter_revision"] == JUDGE_ADAPTER_REVISION

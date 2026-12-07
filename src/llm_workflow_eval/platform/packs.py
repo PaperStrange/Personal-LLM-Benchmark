@@ -125,19 +125,41 @@ def resolve_citations(text: str, sources: dict[str, str], prefixes: list[str] | 
     return resolved, invalid
 
 
+def markdown_sections(text: str) -> list[dict[str, Any]]:
+    # 文档中的 Markdown 标题（ATX 与 setext；代码块中的不算）：标题文字、层级，以及标题下到下一个同级或更高级标题之前的内容
+    from markdown_it import MarkdownIt
+    tokens = MarkdownIt("commonmark").parse(text)
+    headings = [(int(token.tag[1:]), token.map, tokens[index + 1].content) for index, token in enumerate(tokens) if token.type == "heading_open"]
+    lines = text.splitlines()
+    sections = []
+    for index, (level, (_, end), title) in enumerate(headings):
+        stop = next((other[1][0] for other in headings[index + 1:] if other[0] <= level), len(lines))
+        sections.append({"title": title, "level": level, "body": "\n".join(lines[end:stop]).strip()})
+    return sections
+
+
 def t1_gate(text: str, *, sources: dict[str, str] | None = None, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     manifest = manifest or t1_manifest()
     sources = fixture_sources() if sources is None else sources
     citations, bad = resolve_citations(text, sources, manifest.get("citation_prefixes", []))
-    # Require the actual section headings, rather than keywords hidden in prose.
-    headings = "\n".join(line for line in text.splitlines() if re.match(r"^\s{0,3}#{1,6}\s", line))
-    missing = [name for name, pattern in manifest["sections"].items() if not re.search(pattern, headings, re.I)]
+    # 必需的 section 由真正的 Markdown 标题给出，正文中的关键词不算；manifest 的 min_section_bytes 是每个必需 section 内容的下限
+    sections = markdown_sections(text)
+    found = {name: next((section for section in sections if re.search(pattern, section["title"], re.I)), None)
+             for name, pattern in manifest["sections"].items()}
+    missing = [name for name, section in found.items() if section is None]
+    minimum = manifest.get("min_section_bytes")
+    short = [name for name, section in found.items() if section is not None and minimum and len(section["body"].encode("utf-8")) < minimum]
     anchors = {next(iter(parse_citations(anchor))) for anchor in manifest.get("anchors", []) if parse_citations(anchor)}
     hits = {anchor for anchor in anchors if any(name == anchor[0] and start <= anchor[1] <= end for name, start, end in citations)}
     # require_citations=false 用于"没有发现"也是正确答案的任务（例如批准的 change review）；出现的引用仍逐一校验
     present = bool(citations or bad) or not manifest.get("require_citations", True)
     checks = {"nonempty": bool(text.strip()), "evidence_size": len(text.encode("utf-8")) <= manifest.get("max_evidence_bytes", 1_000_000), "sections": not missing, "citations_present": present, "citations_valid": not bad}
-    return {"passed": all(checks.values()), "checks": checks, "invalid_citations": bad, "missing_sections": missing, "citation_coverage": {"hits": len(hits), "total": len(anchors), "fraction": len(hits) / len(anchors) if anchors else None}, "metric": "deterministic_gate_pass", "subjective_score": None}
+    if minimum:
+        checks["section_content"] = not short
+    result = {"passed": all(checks.values()), "checks": checks, "invalid_citations": bad, "missing_sections": missing, "citation_coverage": {"hits": len(hits), "total": len(anchors), "fraction": len(hits) / len(anchors) if anchors else None}, "metric": "deterministic_gate_pass", "subjective_score": None}
+    if minimum:
+        result["short_sections"] = short
+    return result
 
 
 def t1_gate_scorer(sources: dict[str, str] | None = None, manifest: dict | None = None):

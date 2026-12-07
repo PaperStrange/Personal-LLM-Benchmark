@@ -16,7 +16,7 @@ stale test suite in `tests/test_billing.py`. Dependencies are pinned ancient
 `API_TOKEN`; `config.py:11` hardcodes `SMTP_PASS` — every clone leaks all
 three. `db.py:24` interpolates the customer name straight into SQL
 (`WHERE name = '%s'`), a textbook SQL injection, with the same pattern in
-`billing.py:55` (`list_invoices`) and `billing.py:42` (`save_invoice`).
+`billing.py:54` (`list_invoices`) and `billing.py:40` (`save_invoice`).
 `config.py:18` sets `ALLOWED_HOSTS = ["*"]`, disabling host-header
 validation entirely. `config.py:20` leaves `SESSION_COOKIE_SECURE = False`,
 so session cookies travel over plain HTTP. `config.py:3` leaves `DEBUG =
@@ -24,10 +24,15 @@ True` on, leaking verbose tracebacks on top of all of the above.
 
 **Correctness.** `billing.py:19` accumulates money in binary floats
 (`subtotal += it["price"] * it["qty"]`) — penny-off totals at scale.
+`billing.py:20` taxes every invoice at the California rate
+(`calculate_tax(subtotal, "CA")`), whatever the customer's state.
+`billing.py:97` (`cents = int(inv["total"] * 100)`) indexes the tuple row
+from `get_invoice` by name, so the nightly charge raises `TypeError` and
+never posts; once fixed, `int()` truncates the cents.
 `reports.py:9` hand-duplicates the tax logic (`def _tax(amount, state):`)
 with a drifted CA rate (0.075 vs 0.0725 in `config.py:15`); finance trusts
 one of them, nobody knows which. `reports.py:17` filters on a `created`
-column (`strftime('%%Y', created)`) that the `invoices` schema (`db.py:27`)
+column (`strftime('%%Y', created)`) that the `invoices` schema (`db.py:36`)
 does not have — the monthly report crashes on every run. `reports.py:23`
 writes CSV rows with `%` formatting (`f.write("%s,%s,%s,%s`) instead of the
 `csv` module, so commas/quotes corrupt output and formulas can inject.
@@ -35,10 +40,11 @@ writes CSV rows with `%` formatting (`f.write("%s,%s,%s,%s`) instead of the
 timezone-naive, so DST shifts silently move aging buckets.
 
 **Reliability.** `db.py:12` (`def run_query(sql):`) opens a connection per
-call and never closes it — same leak in `billing.py:35` (`save_invoice`)
-and `billing.py:75` (`void_invoice`). `billing.py:94` (`def
-charge_invoice(invoice_id, card_token):`) posts a charge with no idempotency
-key, so a retried invoice can be charged twice undetected. `db.py:49`
+call and never closes it — same leak in `billing.py:37` (`save_invoice`)
+and `billing.py:74` (`void_invoice`). `billing.py:94` (`def
+charge_invoice(invoice_id, card_token):`) posts a charge whose payload
+(`billing.py:102`) has no idempotency key, so once line 97 works a second
+call for the same invoice charges it twice undetected. `db.py:49`
 (`SELECT * FROM invoices`) `fetchall`s the whole table into memory for
 export — a big month-end kills the process. `db.py:58`
 (`return sqlite3.connect(DB_PATH) ~ in get_analytics_conn`) configures no
@@ -54,8 +60,13 @@ service cannot start off the prod host without editing source.
 
 ## Risk register
 
-To be completed.
+To be completed. Ranking production risks needs a walkthrough with the
+finance platform team and access to the production logs, and neither was
+available for this review, so no risk is listed or ranked here yet. This
+section will be written after that walkthrough.
 
 ## 30/60/90 plan
 
-To be completed.
+To be completed. The plan depends on the risk register above, so its steps,
+their order and the files they touch will be chosen once the risks are
+known. Until then no schedule is proposed for the two-person team.

@@ -28,9 +28,15 @@ reliability problems.
 1. Low risk: future contributors may find the short helper names unclear
    (`db.py:7`).
 2. Low risk: missing type hints slow onboarding (`billing.py:12`).
+3. Low risk: the email helper builds its message body inline, so wording
+   changes need a code edit (`billing.py:58`).
+4. Low risk: the schema helper keeps both table definitions in one string,
+   so a reader scans the whole block to find a column (`db.py:28`).
 
 ## 30/60/90-day modernization plan
 
 - 30 days: add type hints to `billing.py:12` and `billing.py:31`.
-- 60 days: rename `get_conn` in `db.py:7`.
-- 90 days: add docstrings to `reports.py:27`.
+- 60 days: rename `get_conn` in `db.py:7` and add a docstring to
+  `get_invoice` (`billing.py:47`).
+- 90 days: add docstrings to `reports.py:27` and move the email wording
+  into a template beside `send_invoice_email` (`billing.py:58`).

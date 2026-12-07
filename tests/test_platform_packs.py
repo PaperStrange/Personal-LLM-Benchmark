@@ -9,7 +9,7 @@ import pytest
 from llm_workflow_eval.platform.contracts import RunConfig
 from llm_workflow_eval.platform.packs import (
     build_task, fixture_sources, gate_for_pack, get_pack, list_packs,
-    load_rubric, pack_sources, parse_citations, register_pack, smoke_ids, t1_gate,
+    load_rubric, pack_sources, parse_citations, register_pack, smoke_ids, t1_gate, t1_manifest,
 )
 from llm_workflow_eval.platform.preparation import preflight, verify_prepared
 
@@ -29,12 +29,14 @@ def test_exact_citation_boundaries_and_general_files():
 
 @pytest.mark.parametrize("replacement", ["config.py:0", "config.py:99999", "config.py:5-1", "invented.py:5"])
 def test_invalid_citations_block(replacement):
-    assert not t1_gate(GOOD.replace("config.py:5", replacement))["passed"]
+    assert not t1_gate(GOOD.replace("config.py:5", replacement))["checks"]["citations_valid"]
 
 
 def test_sections_must_be_headings_and_oversized_not_truncated():
-    assert t1_gate(GOOD)["passed"]
-    assert not t1_gate(GOOD.replace("## ", ""))["passed"]
+    # T1 的每个必需 section 至少 200 字节（min_section_bytes）；GOOD 的 section 很短，故用不设下限的 manifest 检查标题规则
+    manifest = {key: value for key, value in t1_manifest().items() if key != "min_section_bytes"}
+    assert t1_gate(GOOD, manifest=manifest)["passed"]
+    assert not t1_gate(GOOD.replace("## ", ""), manifest=manifest)["passed"]
     manifest = {"sections": {"architecture": "architect"}, "max_evidence_bytes": 10}
     assert not t1_gate(GOOD, manifest=manifest)["checks"]["evidence_size"]
 

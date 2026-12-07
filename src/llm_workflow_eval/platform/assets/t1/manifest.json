@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "t1",
-  "revision": "3",
+  "revision": "4",
   "files": [
     "README.md",
     "billing.py",
@@ -33,18 +33,21 @@
     "config.py:18",
     "config.py:20",
     "reports.py:40",
-    "tests/test_billing.py:18"
+    "tests/test_billing.py:18",
+    "billing.py:20",
+    "billing.py:97"
   ],
   "max_evidence_bytes": 73728,
   "require_citations": true,
-  "citation_prefixes": ["fixture/legacy-billing/"],
+  "citation_prefixes": ["fixture/legacy-billing/", "fixture/"],
   "min_max_tokens": 16384,
   "min_timeout_seconds": 1800,
+  "min_section_bytes": 200,
   "sections": {
     "architecture map": "architect",
-    "debt inventory": "\\bdebt\\b",
-    "risk register": "\\brisk\\b",
-    "30/60/90-day modernization plan": "30\\s*[/\u2013-]\\s*60\\s*[/\u2013-]\\s*90|moderniz"
+    "debt inventory": "\\bdebts?\\b",
+    "risk register": "\\brisks?\\b",
+    "30/60/90-day modernization plan": "30\\s*[/\u2013\u2014-]\\s*60\\s*[/\u2013\u2014-]\\s*90|moderni[sz]"
   },
-  "rubric_revision": "3"
+  "rubric_revision": "4"
 }

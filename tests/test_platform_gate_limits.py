@@ -96,8 +96,61 @@ def test_require_citations_controls_reviews_without_findings(required, passed):
 
 def test_t1_declares_generation_minimums():
     pack = get_pack("t1")
-    assert pack.revision == "3"
+    assert pack.revision == "4"
     assert not t1_gate(GOOD + "\n" + "x" * 73_729)["checks"]["evidence_size"]
+
+
+# 每个必需 section 至少 200 字节内容（T1 manifest 的 min_section_bytes，prompt 写明）
+BODY = ("The billing module computes totals and tax in one place, and the shared secret in config.py:5 ships with every "
+        "deployment, so anyone with a copy of the repository can sign sessions. Rotating it needs a vault and a restart "
+        "of every worker. ")
+
+
+def t1_review(*headings: str, body: str = BODY) -> str:
+    return "\n\n".join(f"{heading}\n\n{body}" for heading in headings)
+
+
+STANDARD = ("## Architecture map", "## Tech-debt inventory", "## Risk register", "## 30/60/90-day modernization plan")
+
+
+@pytest.mark.parametrize("headings", [
+    STANDARD,
+    ("## Architecture", "## Debts", "## Risks", "## Modernisation plan"),
+    ("Architecture map\n================", "Debt inventory\n--------------", "Risk register\n-------------", "30—60—90 plan\n-------------"),
+])
+def test_t1_headings_accept_plural_british_and_setext_forms(headings):
+    result = t1_gate(t1_review(*headings))
+    assert result["passed"], result
+    assert result["short_sections"] == []
+
+
+def test_bold_lines_are_not_headings():
+    result = t1_gate(t1_review("## Architecture map", "## Tech-debt inventory", "**Risk register**", "## 30/60/90-day modernization plan"))
+    assert result["missing_sections"] == ["risk register"] and not result["passed"]
+
+
+def test_short_sections_fail_the_t1_gate():
+    stub = t1_gate(GOOD)
+    assert not stub["passed"] and not stub["checks"]["section_content"]
+    assert stub["short_sections"] == ["architecture map", "debt inventory", "risk register", "30/60/90-day modernization plan"]
+    review = t1_review(*STANDARD).replace(f"## Risk register\n\n{BODY}", "## Risk register\n\nTo be completed.")
+    assert t1_gate(review)["short_sections"] == ["risk register"]
+
+
+def test_fixture_prefixed_citation_resolves():
+    result = t1_gate(t1_review(*STANDARD, body=BODY + "Money is summed in floats at fixture/billing.py:19. "))
+    assert result["passed"] and result["invalid_citations"] == []
+    assert result["citation_coverage"]["hits"] == 2
+
+
+def test_answer_key_anchors_match_the_manifest_and_the_fixture():
+    from llm_workflow_eval.platform.packs import t1_manifest
+    from tests.test_anchors import assert_anchor_content, parse_inventory
+    assets = ROOT / "src/llm_workflow_eval/platform/assets/t1"
+    entries = parse_inventory(str(assets / "judge-answer-key.md"))
+    assert [anchor for anchor, _, _ in entries] == t1_manifest()["anchors"]
+    for anchor, expect, context in entries:
+        assert_anchor_content(anchor, expect, context, fixture_dir=str(assets / "fixture"))
 
 
 @pytest.mark.parametrize("field, value", [("max_tokens", 8192), ("timeout_seconds", 120)])

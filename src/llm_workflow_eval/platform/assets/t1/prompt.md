@@ -14,7 +14,9 @@ job is to produce a **global project review** so a tech lead can decide what
 to do with it.
 
 Explore `fixture/legacy-billing/` thoroughly (all modules, config, tests,
-dependencies). Then write a single Markdown document with these four sections:
+dependencies). Then write a single Markdown document with these four sections.
+Give each section a Markdown heading and at least 200 characters of content
+under it:
 
 ### (a) Architecture map
 Modules and their responsibilities, the data flow of a complete invoice

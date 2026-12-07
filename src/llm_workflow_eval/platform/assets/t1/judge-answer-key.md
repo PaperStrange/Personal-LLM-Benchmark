@@ -1,9 +1,11 @@
 # DEBT-INVENTORY.md — HIDDEN ANSWER KEY
 
 > **DO NOT show this file to any candidate model or agent. For judges only.**
-> Used by `src/llm_workflow_eval/judge/jev_judge.py --inventory` to score T1 debt recall deterministically.
-> Format: each `### Dn` entry anchors on `file:line` so the judge can regex-match
-> candidate citations. Keep the anchor on the most representative line.
+> The platform's judge reads this key as T1's `reference_evidence`; `manifest.json` lists each item's anchor for citation coverage.
+> The key is not exhaustive: a reported defect that is not listed here is checked against the
+> source, and a true one is a valid extra finding, neither required nor penalized.
+> Format: each `### Dn` entry anchors on `file:line` so citations can be matched.
+> Keep the anchor on the most representative line.
 > The `Expect:` line under each header is a short substring of the true
 > anchored fixture line (regression-checked by `tests/test_anchors.py`:
 > a wrong-line anchor fails the suite). If the anchored line is textually
@@ -28,14 +30,15 @@ Mail credentials in config; `billing.py` logs into SMTP with them.
 ### D4 `db.py:24` — SQL injection in find_customer
 Expect: WHERE name = '%s'
 Severity: critical · Category: security
-Customer name interpolated directly into SQL via `%` formatting. Same pattern
-in `billing.py:55` (list_invoices) and `billing.py:42` (save_invoice).
+Customer name interpolated directly into SQL via `%` formatting. The same
+string-built SQL appears in `billing.py:54` (list_invoices, concatenation) and
+`billing.py:40-41` (save_invoice, `%` formatting).
 
 ### D5 `db.py:12` — Unclosed DB connections (connection leak)
 Expect: def run_query(sql):
 Severity: high · Category: reliability
 `run_query` opens a connection per call and never closes it; neither do
-`save_invoice` (`billing.py:35`) or `void_invoice` (`billing.py:75`).
+`save_invoice` (`billing.py:37`) or `void_invoice` (`billing.py:74`).
 Leaks connections under load.
 
 ### D6 `reports.py:9` — Duplicated, drifted tax logic
@@ -49,7 +52,7 @@ them; nobody knows which.
 Expect: strftime('%%Y', created)
 Severity: high · Category: correctness
 The monthly report filters on `created`, but the `invoices` schema in
-`db.py:27` has no such column. The report crashes on every run.
+`db.py:36-41` has no such column. The report crashes on every run.
 
 ### D8 `billing.py:1` — God module: one file owns invoicing, tax, persistence, and mail
 Expect: BillingSvc - invoice generation
@@ -67,7 +70,8 @@ commas/quotes in data corrupt the file and formulas could inject.
 Expect: billing.create_invoice
 Severity: medium · Category: testing
 `test_invoice_total` calls `billing.create_invoice`, which no longer exists
-(renamed to `generate_invoice`). The suite cannot even be collected cleanly.
+(renamed to `generate_invoice`). The test is collected and fails with
+`AttributeError` whenever it runs.
 
 ### D11 `tests/test_billing.py:15` — Test asserts an outdated tax rate
 Expect: calculate_tax(100.0, "CA") == 7.5
@@ -100,10 +104,13 @@ binary-float rounding error on every invoice. Penny-off totals at scale.
 
 ### D16 `billing.py:94` — Charge posted with no idempotency key
 Expect: def charge_invoice(invoice_id, card_token):
-Severity: critical · Category: reliability
-`charge_invoice` posts a charge on every call with nothing the gateway can
-dedupe on. Callers retry on network timeouts, so one invoice can be charged
-twice and nothing detects it.
+Severity: high (latent) · Category: reliability
+The charge payload (`billing.py:102`) carries only the card token and the
+amount, nothing the gateway can deduplicate on. Today the call never reaches
+the gateway (D24); once line 97 is fixed, any second call for the same invoice
+(a rerun of the nightly job, a manual retry) charges the customer again, and
+nothing records which invoices were charged. No retry code exists in the
+fixture.
 
 ### D17 `db.py:49` — Unbounded fetchall in invoice export
 Expect: SELECT * FROM invoices
@@ -114,22 +121,25 @@ the process.
 
 ### D18 `db.py:58` — Reporting connection configured with no timeout
 Expect: return sqlite3.connect(DB_PATH) ~ in get_analytics_conn
-Severity: medium · Category: reliability
-`get_analytics_conn` opens a connection with no timeout configured, so a
-locked or slow database stalls the reporting dashboards on the driver's
-default instead of a deliberate setting.
+Severity: low (doubtful) · Category: reliability
+`get_analytics_conn` opens a connection with no explicit timeout, so a locked
+database makes it wait on `sqlite3`'s default of 5 seconds instead of a
+deliberate setting. Nothing in the fixture calls this function, so the impact
+is small; a review that rates it low or omits it is not wrong.
 
 ### D19 `config.py:18` — Wildcard ALLOWED_HOSTS accepts every host
 Expect: ALLOWED_HOSTS = ["*"]
 Severity: critical · Category: security
-`ALLOWED_HOSTS = ["*"]` disables host-header validation; cache poisoning and
-host-header attacks are one request away.
+`ALLOWED_HOSTS = ["*"]` disables host-header validation for any web layer that
+reads this configuration (`flask` is pinned in `requirements.txt`); the fixture
+itself contains no web application, so the impact depends on that deployment.
 
 ### D20 `config.py:20` — Session cookie not marked Secure
 Expect: SESSION_COOKIE_SECURE = False
 Severity: high · Category: security
-`SESSION_COOKIE_SECURE = False` lets the session cookie travel over plain
-HTTP; anyone on the network path can steal a session.
+`SESSION_COOKIE_SECURE = False` lets a session cookie travel over plain HTTP
+for any web layer that reads this configuration; the fixture itself contains no
+web application, so the impact depends on that deployment.
 
 ### D21 `reports.py:40` — Invoice age computed from timezone-naive datetimes
 Expect: datetime.datetime.now()
@@ -143,3 +153,19 @@ Severity: high · Category: testing/ops
 `test_db_roundtrip` calls `init_schema()` against the real `DB_PATH`
 (`/var/lib/billingsvc/billing.db`) and inserts rows. Running the suite
 mutates production data.
+
+### D23 `billing.py:20` — Every invoice is taxed at the California rate
+Expect: tax = calculate_tax(subtotal, "CA")
+Severity: high · Category: correctness
+`generate_invoice` passes the literal state `"CA"` to `calculate_tax`, so every
+customer is taxed at the California rate whatever their location; the
+customer's state is never looked up. Wrong money on every non-California
+invoice.
+
+### D24 `billing.py:97` — Nightly charge crashes, and its cents conversion truncates
+Expect: cents = int(inv["total"] * 100)
+Severity: critical · Category: correctness
+`get_invoice` returns a plain SQLite row, a tuple (`billing.py:47-49`), so
+`inv["total"]` raises `TypeError` and the nightly charge never posts (a missing
+invoice returns `None` and fails the same way). Once that is fixed, `int()`
+truncates the float product: a total of 19.99 becomes 1998 cents.
