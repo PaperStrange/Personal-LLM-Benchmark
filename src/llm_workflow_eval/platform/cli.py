@@ -51,6 +51,12 @@ def parser() -> argparse.ArgumentParser:
     show.add_argument("run_id")
     cancel = commands.add_parser("cancel", help="Request cancellation of the active run")
     cancel.add_argument("run_id")
+    qualify = commands.add_parser("qualify", help="Qualify a judge profile on a pack's judge controls (plan L-2)")
+    qualify.add_argument("--judge", required=True)
+    qualify.add_argument("--budget", type=float, required=True, help="Campaign budget in USD for the qualification's judge requests")
+    qualify.add_argument("--pack", default="t1")
+    qualifications = commands.add_parser("qualifications", help="List judge qualification records")
+    qualifications.add_argument("--judge")
     ledger = commands.add_parser("ledger", help="Iteration spend ledger at LLM_BENCH_SPEND_LEDGER")
     actions = ledger.add_subparsers(dest="action", required=True)
     init = actions.add_parser("init", help="Create the ledger with the iteration cap and the unallocatable margin")
@@ -136,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
             result = service.get_run(args.run_id)
         elif args.command == "cancel":
             result = service.cancel(args.run_id)
+        elif args.command == "qualify":
+            result = service.qualify(args.judge, args.budget, args.pack)
+        elif args.command == "qualifications":
+            result = service.list_qualifications(args.judge)
         else:
             raise ValueError("Unsupported command")
         print(json.dumps(result, indent=2, default=str, allow_nan=False))

@@ -111,6 +111,10 @@ class ProviderProfile(Contract):
         return endpoint
 
 
+# authored：人工写作的 control 文本（judge qualification 的输入），不是 candidate 的输出
+EvidenceClass = Literal["real", "simulation", "imported", "historical", "experimental", "authored"]
+
+
 class RunConfig(Contract):
     pack_id: str = Field(min_length=1)
     provider_id: str = Field(min_length=1)
@@ -127,7 +131,7 @@ class RunConfig(Contract):
     harness_revision: str = "inspect-v1"
     rubric_id: str = "none"
     rubric_revision: str = "1"
-    evidence_class: Literal["real", "simulation", "imported", "historical", "experimental"] = "real"
+    evidence_class: EvidenceClass = "real"
     provider_config: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -193,7 +197,7 @@ class JudgeResult(Contract):
     raw_response: dict[str, Any] = Field(default_factory=dict)
     usage: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
-    evidence_class: Literal["real", "simulation", "imported", "historical", "experimental"] = "real"
+    evidence_class: EvidenceClass = "real"
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("grading_id")
@@ -213,6 +217,35 @@ class JudgeResult(Contract):
         if self.status != "completed" and self.passed is True:
             raise ValueError("an unavailable or failed grade cannot pass")
         return self
+
+
+class JudgeQualification(Contract):
+    # 一个 judge profile 在一个 pack 的 controls 上的 qualification 结果；写入一次，preflight 按四个 digest 匹配
+    id: str = Field(default_factory=new_id)
+    pack_id: str
+    profile_id: str
+    profile_digest: str
+    adapter_revision: str
+    rubric_id: str
+    rubric_revision: str
+    rubric_digest: str
+    controls_digest: str
+    checks_revision: str
+    run_id: str
+    campaign_id: str
+    # qualified / disqualified 是 verdict；infrastructure_failure 与 budget_stopped 没有 verdict
+    status: Literal["qualified", "disqualified", "infrastructure_failure", "budget_stopped"]
+    checks: list[dict[str, Any]] = Field(default_factory=list)
+    grading_ids: list[str] = Field(default_factory=list)
+    error: str | None = None
+    api_cost_usd: float | None = None
+    created_at: str = Field(default_factory=utc_now)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("id", "run_id", "campaign_id")
+    @classmethod
+    def safe_identity(cls, value: str) -> str:
+        return validate_id(value)
 
 
 def require_compatible(configs: list[RunConfig]) -> str:

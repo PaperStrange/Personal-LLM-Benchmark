@@ -44,8 +44,8 @@ A judge whose scores separate good reviews from broken ones on controls it has n
 | | |
 |---|---|
 | Deliverables | T1 task-validity audit with `reference.md`; L-2 controls (development, held-out, null, size probe) and qualification procedure; preflight requires a qualified judge; the judge pool (D17): structured adapter on the Responses endpoint for `gpt-6-astra` and `gpt-6-sol`; the daily token guard for complimentary tokens (D19) |
-| Exit evidence | `docs/reviews/review-task-validity-<date>.md`; `qualified` records on `t1` for `gpt-6-luna-decisions`, `gpt-6-astra-structured` and `gpt-6-sol-structured` (Q1–Q10 in 3/3 repeats, 37 grades each) |
-| Budget | $1.22 at list price for the Decisions judge; the structured judges on complimentary tokens, about 3.7 million tokens (about 4 days of quota at the Launch level, 15 at Build) |
+| Exit evidence | `docs/reviews/review-task-validity-<date>.md`; `qualified` records on `t1` for `gpt-6-luna-structured-mengluo`, `gpt-6-astra-structured-mengluo` and `gpt-6-sol-structured-mengluo` (Q1–Q10 in 3/3 repeats, 37 grades each; D23, D25); `gpt-6-luna-decisions` follows when the owner's OpenAI account has credit |
+| Budget | through the relay, up to about $21 at relay prices without prompt caching (Astra about $17, Sol $3.30, Luna $0.50) inside the $30 approval (D24); $1.22 at list price for the Decisions judge later |
 | Progress | Structured adapter on the Responses endpoint built and tested on the local test model (2026-12-05); the sharing project and its key exist (2026-12-05); daily token guard built and tested on the local test model (2026-12-06) |
 | Decisions needed | D22 (data-sharing level); the owner adds credit (D19) |
 

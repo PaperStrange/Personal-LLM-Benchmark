@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .contracts import AttemptRecord, JudgeResult, RunConfig, digest, new_id, utc_now, validate_id
+from .contracts import AttemptRecord, JudgeQualification, JudgeResult, RunConfig, digest, new_id, utc_now, validate_id
 
 TERMINAL = {"completed", "failed", "cancelled", "interrupted", "candidate_failure", "infrastructure_failure", "budget_stopped"}
 RUN_STATUSES = TERMINAL | {"pending", "running"}
@@ -50,6 +50,9 @@ class Store:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, metadata TEXT NOT NULL,
                     error TEXT);
                 CREATE INDEX IF NOT EXISTS reservations_campaign ON reservations(campaign_id);
+                CREATE TABLE IF NOT EXISTS judge_qualifications (
+                    id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, pack_id TEXT NOT NULL, run_id TEXT NOT NULL,
+                    status TEXT NOT NULL, created_at TEXT NOT NULL, record TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -343,6 +346,46 @@ class Store:
                 "budget": BudgetLedger(self).campaign_summary(run["campaign_id"]),
                 "evidence_class": config.evidence_class}
 
+    def add_qualification(self, record: JudgeQualification) -> JudgeQualification:
+        # 写入一次：数据库一行与 DATA_DIR/judges/<profile_id>/<id>.json；同一 ID 的不同内容被拒绝
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = conn.execute("SELECT record FROM judge_qualifications WHERE id=?", (record.id,)).fetchone()
+            if prior:
+                if JudgeQualification.model_validate_json(prior["record"]) != record:
+                    raise ValueError("qualification identity already contains a different record")
+                return record
+            path = self.root / "judges" / record.profile_id / f"{record.id}.json"
+            if path.exists():
+                if JudgeQualification.model_validate_json(path.read_text(encoding="utf-8")) != record:
+                    raise ValueError("existing qualification file contains a different record")
+            else:
+                self._write_once(path, record.model_dump(mode="json"))
+            conn.execute("INSERT INTO judge_qualifications VALUES (?,?,?,?,?,?,?)", (record.id, record.profile_id, record.pack_id,
+                         record.run_id, record.status, record.created_at, record.model_dump_json()))
+        return record
+
+    def get_qualification(self, qualification_id: str) -> JudgeQualification:
+        with self.connection() as conn:
+            row = conn.execute("SELECT record FROM judge_qualifications WHERE id=?", (qualification_id,)).fetchone()
+        if row is None:
+            raise KeyError(qualification_id)
+        return JudgeQualification.model_validate_json(row["record"])
+
+    def list_qualifications(self, profile_id: str | None = None) -> list[JudgeQualification]:
+        with self.connection() as conn:
+            rows = conn.execute("SELECT record FROM judge_qualifications WHERE ? IS NULL OR profile_id=? ORDER BY created_at, id",
+                                (profile_id, profile_id)).fetchall()
+        return [JudgeQualification.model_validate_json(row["record"]) for row in rows]
+
+    def _run_qualifications(self, run: dict[str, Any]) -> list[JudgeQualification]:
+        # 一个 run 携带的 qualification：qualification run 自己的记录，以及其 judge 依据的记录
+        referenced = run["config"].get("provider_config", {}).get("judge_qualification")
+        with self.connection() as conn:
+            rows = conn.execute("SELECT record FROM judge_qualifications WHERE run_id=? OR id=? ORDER BY created_at, id",
+                                (run["id"], referenced)).fetchall()
+        return [JudgeQualification.model_validate_json(row["record"]) for row in rows]
+
     def export_run(self, run_id: str) -> dict[str, Any]:
         run = self.get_run(run_id)
         run.pop("read_only", None)
@@ -350,9 +393,14 @@ class Store:
             campaign = dict(conn.execute("SELECT * FROM campaigns WHERE id=?", (run["campaign_id"],)).fetchone())
             campaign.pop("read_only", None)
             ledger = [dict(row) for row in conn.execute("SELECT * FROM reservations WHERE campaign_id=? ORDER BY rowid", (run["campaign_id"],))]
-        return {"schema_version": 1, "run": run, "campaign": campaign,
-                "attempts": [a.model_dump(mode="json") for a in self.list_attempts(run_id)],
-                "grades": [g.model_dump(mode="json") for g in self.list_grades(run_id)], "ledger": ledger}
+        payload = {"schema_version": 1, "run": run, "campaign": campaign,
+                   "attempts": [a.model_dump(mode="json") for a in self.list_attempts(run_id)],
+                   "grades": [g.model_dump(mode="json") for g in self.list_grades(run_id)], "ledger": ledger}
+        # 只有带 qualification 的 run 写出这个键，此前导出的 bundle 再导出时保持逐字节相同
+        qualifications = self._run_qualifications(run)
+        if qualifications:
+            payload["qualifications"] = [record.model_dump(mode="json") for record in qualifications]
+        return payload
 
     def import_run(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Import provenance-preserving, non-executable evidence. No file paths are trusted."""
@@ -408,6 +456,11 @@ class Store:
                     or (grade.rubric_id, grade.rubric_revision) != (config.rubric_id, config.rubric_revision)
                     or grade.judge_id not in {"deterministic", config.judge_profile_id}):
                 raise ValueError("grading provenance mismatch")
+        # bundle 携带的 qualification 必须属于这个 run，或是其配置引用的记录
+        qualifications = [JudgeQualification.model_validate(item) for item in payload.get("qualifications", [])]
+        referenced = config.provider_config.get("judge_qualification")
+        if any(record.run_id != run["id"] and record.id != referenced for record in qualifications):
+            raise ValueError("qualification provenance mismatch")
         if len({item["id"] for item in payload["ledger"]}) != len(payload["ledger"]):
             raise ValueError("duplicate reservation IDs")
         for item in payload["ledger"]:
@@ -443,4 +496,6 @@ class Store:
             for item in payload["ledger"]:
                 conn.execute("INSERT INTO reservations VALUES (?,?,?,?,?,?,?,?,?,?,?)", tuple(item[key] for key in (
                     "id", "campaign_id", "amount_nanos", "actual_nanos", "status", "kind", "attempt_id", "created_at", "updated_at", "metadata", "error")))
+        for record in qualifications:
+            self.add_qualification(record)
         return self.get_run(run["id"])

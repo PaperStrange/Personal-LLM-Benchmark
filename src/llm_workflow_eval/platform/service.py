@@ -168,8 +168,20 @@ class BenchmarkService:
         if judge:
             # judge adapter 的输入布局与请求格式属于 cohort：不同 adapter revision 的 grade 不可比较
             from .judges import JUDGE_ADAPTER_REVISION
+            from .qualification import controls_directory, find_qualified
             data["provider_config"]["judge_adapter_revision"] = JUDGE_ADAPTER_REVISION
+            # 有 judge controls 的 pack：judge 依据的 qualification 记录进入 cohort；没有匹配的记录时为 None，preflight 拒绝
+            if controls_directory(pack.id) is not None:
+                record = find_qualified(self.store, judge, pack.id, data["provider_config"]["rubric"], JUDGE_ADAPTER_REVISION)
+                data["provider_config"]["judge_qualification"] = record.id if record else None
         return RunConfig.model_validate(data)
+
+    def qualify(self, profile_id: str, budget_usd: float, pack_id: str = "t1") -> dict[str, Any]:
+        from .qualification import qualify
+        return qualify(self, profile_id, budget_usd=budget_usd, pack_id=pack_id).model_dump(mode="json")
+
+    def list_qualifications(self, profile_id: str | None = None) -> list[dict[str, Any]]:
+        return [record.model_dump(mode="json") for record in self.store.list_qualifications(profile_id)]
 
     def preflight(self, config: RunConfig | dict[str, Any]) -> dict[str, Any]:
         errors: list[str] = []
@@ -198,6 +210,11 @@ class BenchmarkService:
                     from .judges import validate_judge_profile, validate_judge_rubric
                     validate_judge_profile(profile)
                     validate_judge_rubric(config.provider_config["rubric"])
+                    if "judge_qualification" in config.provider_config and config.provider_config["judge_qualification"] is None:
+                        latest = self.store.list_qualifications(profile.id)
+                        errors.append(f"Judge {profile.id} has no qualified record on pack {config.pack_id} for this profile, adapter "
+                                      f"revision, rubric and controls (latest record: {latest[-1].status if latest else 'none'}); "
+                                      f"run llm-bench qualify --judge {profile.id}")
                 else:
                     request_bound(profile, config)
                 if config.mode == "offline" and (profile.kind == "api" or not profile.offline):

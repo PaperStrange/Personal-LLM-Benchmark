@@ -30,14 +30,18 @@ The largest cost is conversation length. The session of 2026-12-02 to 2026-12-04
 6. **Small context per request.** Read files by line range, run tests quietly and print only failures, keep long tool output out of the main conversation (a subagent reads long web pages or logs and returns the answer), and never poll in a loop inside a session.
 7. **Checkpoint before the limit.** Commit and push at every finished step: the cloud container does not survive a long pause. When `/usage` shows the window above about 80 %, the session finishes its current step, updates the handover note and ends.
 8. **Weekly reserve.** Planned slices use at most about 80 % of the weekly limit; the rest absorbs reviews and fixes the owner asks for. `/usage` at the start of the week shows the reset time to plan against.
+9. **One helper agent at a time.** Helper agents draw on the same 5-hour window as the session that starts them. On 2026-12-06 three Opus helpers ran in parallel from a session that already carried two days of history, and the window ran out with all three unfinished. A session runs at most one helper at a time, on Sonnet unless the work needs Opus. Each brief makes the helper write every finished file at once, so a stop loses only the file in progress, and asks for a reply of a few lines. A stopped helper is resumed with a message, which keeps its context, rather than started again.
+10. **A helper's work stays with its session.** Only the session that started a helper can resume it. Before such a session ends, each helper either finishes or leaves a state in its files that a fresh helper can continue from, and the handover note names those files.
+11. **Long reports stay out of the main conversation.** A helper's report longer than a page is read by the next step that needs it (a merging helper, or the session that writes the record), never pasted whole into a long session.
 
 ## How the next milestones map onto sessions
 
 | Work | Kind | Sessions |
 |---|---|---|
-| M1 code: Responses adapter, daily token guard, qualification procedure and records | Sonnet, one slice each | 3 short sessions |
-| M1 controls: held-out control reviews written without sight of earlier scores | Opus subagent in a fresh session | 1 |
-| M1 qualification runs (after the sharing project, credit and the organization's level are set) | scheduled `llm-bench` jobs paced by the daily token quota; one short Sonnet session to read each verdict | 4 to 15 days of quota, a few minutes of Claude each |
+| M1 code: Responses adapter, daily token guard, qualification procedure and records | Sonnet, one slice each | done 2026-12-06 |
+| M1 controls and T1 audit: held-out reviews, two independent audits, the reference review | helper agents one at a time (rule 9) | resumed 2026-12-07 |
+| M1 manifest, procedure tests on the local servers, review record | Sonnet | 1 |
+| M1 qualification runs through the relay (D23–D25): Luna, then Sol, then Astra | `llm-bench qualify` started in the background; one short session to read each verdict and reconcile with the relay log | 1 to 3, a few minutes of Claude each |
 | M2 report engine and charts | Sonnet slices; one Opus review at the end | 3 to 4 |
 | M3 Campaign 1 rounds | scheduled tasks, one round per firing, two hours or more apart | 5 firings |
 | M3 transcript review and report | Opus | 1 |

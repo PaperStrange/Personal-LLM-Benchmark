@@ -84,7 +84,10 @@ def start_llama_server(log_path: Path) -> tuple[subprocess.Popen, str]:
     port = free_port()
     log = log_path.open("a")
     # Responses 请求不带 temperature 与 seed，server 的默认采样决定输出；--temp 0 --seed 0 使测试输出可重复
-    process = subprocess.Popen([str(binary), "--model", str(path), "--alias", MODEL_ALIAS, "--ctx-size", "8192", "--threads", "2",
+    # --ctx-size 32768：T1 的 judge input（带行号的源文件、答案与 control）超过 8,192 tokens；
+    # --parallel 1：一个 slot 独占全部上下文（多个 slot 会平分 ctx-size）
+    process = subprocess.Popen([str(binary), "--model", str(path), "--alias", MODEL_ALIAS, "--ctx-size", "32768", "--parallel", "1",
+                                "--threads", "2",
                                 "--temp", "0", "--seed", "0", "--host", "127.0.0.1", "--port", str(port)],
                                stdout=log, stderr=subprocess.STDOUT)
     base_url = f"http://127.0.0.1:{port}/v1"
