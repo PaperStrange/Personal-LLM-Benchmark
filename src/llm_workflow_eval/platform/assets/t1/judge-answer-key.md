@@ -71,8 +71,9 @@ commas/quotes in data corrupt the file and formulas could inject.
 Expect: billing.create_invoice
 Severity: medium · Category: testing
 `test_invoice_total` calls `billing.create_invoice`, which no longer exists
-(renamed to `generate_invoice`). The test is collected and fails with
-`AttributeError` whenever it runs.
+(renamed to `generate_invoice`). When the fixture root is on the import path
+the test is collected and fails with `AttributeError`; the README's
+`pytest tests/` has no path setup, so the suite does not even collect.
 
 ### D11 `tests/test_billing.py:15` — Test asserts an outdated tax rate
 Expect: calculate_tax(100.0, "CA") == 7.5
