@@ -124,6 +124,17 @@ def test_t1_headings_accept_plural_british_and_setext_forms(headings):
     assert result["short_sections"] == []
 
 
+def test_a_short_matching_subheading_does_not_fail_a_full_section():
+    review = t1_review(*STANDARD).replace("## Risk register\n\n", "## Risk register\n\n### Security risks\n\nSee below.\n\n")
+    assert t1_gate(review)["passed"]
+
+
+def test_one_heading_cannot_stand_for_several_sections():
+    result = t1_gate(t1_review("## Architecture, debt, risk and modernization review"))
+    assert sorted(result["missing_sections"]) == ["30/60/90-day modernization plan", "debt inventory", "risk register"]
+    assert not result["passed"]
+
+
 def test_bold_lines_are_not_headings():
     result = t1_gate(t1_review("## Architecture map", "## Tech-debt inventory", "**Risk register**", "## 30/60/90-day modernization plan"))
     assert result["missing_sections"] == ["risk register"] and not result["passed"]

@@ -138,17 +138,43 @@ def markdown_sections(text: str) -> list[dict[str, Any]]:
     return sections
 
 
+def distinct_headings(candidates: dict[str, list[int]]) -> dict[str, int]:
+    # 每个必需 section 分到一个不同的标题（最大匹配）：一个标题不能同时充当几个 section；返回能分到标题的 section
+    names = list(candidates)
+    best: dict[str, int] = {}
+
+    def search(position: int, chosen: dict[str, int]) -> None:
+        nonlocal best
+        if len(chosen) + len(names) - position <= len(best):
+            return
+        if position == len(names):
+            best = dict(chosen)
+            return
+        name = names[position]
+        for heading in candidates[name]:
+            if heading not in chosen.values():
+                search(position + 1, {**chosen, name: heading})
+        search(position + 1, chosen)
+
+    search(0, {})
+    return best
+
+
 def t1_gate(text: str, *, sources: dict[str, str] | None = None, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     manifest = manifest or t1_manifest()
     sources = fixture_sources() if sources is None else sources
     citations, bad = resolve_citations(text, sources, manifest.get("citation_prefixes", []))
     # 必需的 section 由真正的 Markdown 标题给出，正文中的关键词不算；manifest 的 min_section_bytes 是每个必需 section 内容的下限
     sections = markdown_sections(text)
-    found = {name: next((section for section in sections if re.search(pattern, section["title"], re.I)), None)
-             for name, pattern in manifest["sections"].items()}
-    missing = [name for name, section in found.items() if section is None]
+    titled = {name: [index for index, section in enumerate(sections) if re.search(pattern, section["title"], re.I)]
+              for name, pattern in manifest["sections"].items()}
+    assigned = distinct_headings(titled)
+    missing = [name for name in titled if name not in assigned]
     minimum = manifest.get("min_section_bytes")
-    short = [name for name, section in found.items() if section is not None and minimum and len(section["body"].encode("utf-8")) < minimum]
+    # 一个必需 section 有足够内容，当它能分到一个不同的、内容达到下限的标题；内容短的同名子标题（如 "### Security risks"）不影响
+    filled = distinct_headings({name: [index for index in titled[name] if len(sections[index]["body"].encode("utf-8")) >= minimum]
+                                for name in titled}) if minimum else assigned
+    short = [name for name in assigned if name not in filled]
     anchors = {next(iter(parse_citations(anchor))) for anchor in manifest.get("anchors", []) if parse_citations(anchor)}
     hits = {anchor for anchor in anchors if any(name == anchor[0] and start <= anchor[1] <= end for name, start, end in citations)}
     # require_citations=false 用于"没有发现"也是正确答案的任务（例如批准的 change review）；出现的引用仍逐一校验

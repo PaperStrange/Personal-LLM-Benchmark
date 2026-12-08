@@ -21,7 +21,7 @@ under it:
 ### (a) Architecture map
 Modules and their responsibilities, the data flow of a complete invoice
 lifecycle (create → persist → email → report), entry points, and external
-dependencies (DB, SMTP, third-party packages).
+dependencies (DB, SMTP, payment gateway, third-party packages).
 
 ### (b) Tech-debt inventory
 Every issue you find, each with: severity (critical/high/medium/low),
@@ -38,4 +38,6 @@ Concrete, ordered steps a two-person team could execute. Sequence by risk
 reduction first, then maintainability. Name the files each step touches.
 
 Constraints: read-only — do not edit any code. If you are unsure about
-something, say so explicitly instead of guessing.
+something, say so explicitly instead of guessing. Cite code as `file:line` or
+`file:start-end`, using the file path shown in each source header. Keep the
+whole document under 72 KB (73,728 bytes).

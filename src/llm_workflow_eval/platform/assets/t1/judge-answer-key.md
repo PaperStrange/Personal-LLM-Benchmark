@@ -1,9 +1,10 @@
-# DEBT-INVENTORY.md — HIDDEN ANSWER KEY
+# T1 answer key (judges only)
 
 > **DO NOT show this file to any candidate model or agent. For judges only.**
 > The platform's judge reads this key as T1's `reference_evidence`; `manifest.json` lists each item's anchor for citation coverage.
 > The key is not exhaustive: a reported defect that is not listed here is checked against the
 > source, and a true one is a valid extra finding, neither required nor penalized.
+> A severity or category that differs from this key is acceptable when the review states its reason.
 > Format: each `### Dn` entry anchors on `file:line` so citations can be matched.
 > Keep the anchor on the most representative line.
 > The `Expect:` line under each header is a short substring of the true
@@ -61,7 +62,7 @@ Severity: high · Category: maintainability
 SMTP email. No separation; every change risks every concern.
 
 ### D9 `reports.py:23` — Unescaped CSV output (format corruption / CSV injection)
-Expect: f.write("%s,%s,%s,%s
+Expect: f.write("%s,%s,%s,%s\n" % r)
 Severity: medium · Category: correctness/security
 Rows are written with `%` string formatting instead of the `csv` module, so
 commas/quotes in data corrupt the file and formulas could inject.
