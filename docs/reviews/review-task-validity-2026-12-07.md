@@ -158,6 +158,10 @@ The corrected secondary references now point at the right code:
 
 Reviewer A wrote `assets/t1/judge-controls/reference.md` for revision 4. Reviewer B checked it independently, recording expected levels before reading A's: every reported defect real, D1–D24 at their anchors, the gate passed, and seven non-blocking wording problems (a "no caller" claim that two calls contradict, the `%d` behaviour, the internal mail host, the charge step and summary wording, two plan steps without files, a summary hedge). Both reviewers expect level 3 on every item. Reviewer A was stopped before correcting those seven points; the session corrected them as reviewer B proposed, and the review passes the revision 5 gate with coverage 24/24 (26,604 bytes).
 
+## Correction found during qualification (2026-12-14)
+
+The first qualification of `gpt-6-sol-structured-mengluo` passed every development check and the first held-out repeat, then failed Q10: it rated the reference review's `t1_trust` at level 2. A diagnostic request asked the same model to explain that level (`results/qualification-2026-12-14/sol-trust-diagnostic.jsonl`). It named a false sentence in the reference: "Every query goes through `run_query`", while `save_invoice` and `void_invoice` execute SQL directly. It also named "always crashes" as stated more broadly than shown, and a charge-status step without a concurrency-safe design. The session corrected all three in the reference; the expected levels stay at 3. Because the controls digest changed, every judge is qualified from the start on the corrected controls. A correction prompted by a judge's explanation is recorded here, so that a reader can weigh the risk that the reference was revised toward one judge's taste: the first point is a factual error that any reader of the code can confirm; the second and third tighten wording and plan detail.
+
 ## What remains open
 
 - The key has no five-line reference architecture (A17's second half); `t1_arch` is graded from the sources.
