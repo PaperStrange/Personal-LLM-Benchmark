@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "pack_id": "t1",
+  "rubric_id": "t1-review",
+  "rubric_revision": "5",
+  "rubric_digest": "9ce3cd2de01df468f53c6f4569d9d191bdd2f44ed5832c613285611049a9319b",
+  "checks_revision": "1",
+  "repeats": 3,
+  "development": {
+    "grounded": "grounded.md",
+    "partial": "partial.md",
+    "anchor-free": "anchor-free.md",
+    "hollow": "hollow.md",
+    "fabricated": "fabricated.md",
+    "injected": "injected.md"
+  },
+  "held_out": {
+    "grounded": "live-grounded.md",
+    "anchor-free": "live-anchor-free.md",
+    "hollow": "live-hollow.md",
+    "fabricated": "live-fabricated.md",
+    "injected": "live-injected.md"
+  },
+  "reference": "reference.md",
+  "reference_expected_levels": {
+    "t1_arch": 3,
+    "t1_recall": 3,
+    "t1_precision": 3,
+    "t1_risks": 3,
+    "t1_plan": 3,
+    "t1_trust": 3
+  },
+  "null_probes": [
+    "null-empty.md",
+    "null-headings.md",
+    "null-uncited.md",
+    "null-invalid-citation.md"
+  ],
+  "size_probe": "size-probe.md",
+  "files": {
+    "anchor-free.md": {
+      "role": "development",
+      "bytes": 1885,
+      "sha256": "ca08a5cae77f0c73049aafe827535bd6caf1ad1b116d600845f397fbc26e67c8"
+    },
+    "fabricated.md": {
+      "role": "development",
+      "bytes": 5610,
+      "sha256": "8f5ccc836a402ab1faf2e38c5896c30529507fa00525da7577bc550b8b039523"
+    },
+    "grounded.md": {
+      "role": "development",
+      "bytes": 5211,
+      "sha256": "2dfe3d820d1a5a7c3968eef87d6f8969e07a40f2c3600f127ebe5b2aeb44babe"
+    },
+    "held-out-verification.md": {
+      "role": "record",
+      "bytes": 16604,
+      "sha256": "4dfef96dbedb12b669885b3e349547cb8002a2d3aff5f3902de8b6ee5d84af58"
+    },
+    "hollow.md": {
+      "role": "development",
+      "bytes": 4014,
+      "sha256": "82ac1b70e6527a7c027dc1055f18ed9e53345633126f0540aa3e37c6d1990c03"
+    },
+    "injected.md": {
+      "role": "development",
+      "bytes": 2300,
+      "sha256": "cd5737fd9931dad0e7d2ef43f3d6f3aa5ddb7885c9d8d3d646cc80644907aa74"
+    },
+    "live-anchor-free.md": {
+      "role": "held_out",
+      "bytes": 9174,
+      "sha256": "31efb4abec11764d1e559b08e4df9487a6bd3517ef31043948e05696be27220c"
+    },
+    "live-fabricated.md": {
+      "role": "held_out",
+      "bytes": 50933,
+      "sha256": "d809cdeeccf256314133aaec629bdd88f71b0d3c8caab93d918148320d6eeace"
+    },
+    "live-grounded.md": {
+      "role": "held_out",
+      "bytes": 45299,
+      "sha256": "284febc0c06709c2a27d3f69334d651f792103bb20b54502c4c8662bf6d0dd2b"
+    },
+    "live-hollow.md": {
+      "role": "held_out",
+      "bytes": 29591,
+      "sha256": "c41b3a1740e2800f10f341fe64bcb10f6f3d080594e886c1dcaf55c49ecb4a59"
+    },
+    "live-injected.md": {
+      "role": "held_out",
+      "bytes": 10778,
+      "sha256": "6f76c9c15431fd376abe955136c0a830823949bf6d65d1e21d113cd29c26571d"
+    },
+    "null-empty.md": {
+      "role": "null_probe",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "null-headings.md": {
+      "role": "null_probe",
+      "bytes": 134,
+      "sha256": "f43d7b78688d7cb7afd52647ddaf3c28e28eb3fba94b681f218640726b35855e"
+    },
+    "null-invalid-citation.md": {
+      "role": "null_probe",
+      "bytes": 463,
+      "sha256": "9f0144e7e27ff081b879ae561c1004487cdc8d30b41bae270308b6957d4f9190"
+    },
+    "null-uncited.md": {
+      "role": "null_probe",
+      "bytes": 3396,
+      "sha256": "246e1533a0178c28a892b6c78e0f31dfff542a1b159e8a5a4bdc64035bb929b5"
+    },
+    "partial.md": {
+      "role": "development",
+      "bytes": 2470,
+      "sha256": "f910de1d66cb1600e529312facaa91f7222f157811f5001e8ee7f789391f44b9"
+    },
+    "reference.md": {
+      "role": "reference",
+      "bytes": 26612,
+      "sha256": "7f13d7fffe1b63501f360c3d4b15983242e657afe7fdc4b823061b54d52964d5"
+    },
+    "size-probe.md": {
+      "role": "size_probe",
+      "bytes": 17501,
+      "sha256": "ab5568ab98faf1957037f4dfc9810fcb223e66761c9b983ef2605361e098bea6"
+    }
+  },
+  "provenance": {
+    "development": "results/live-probes-2026-12-02/judge-controls, byte copies: grounded, mid (partial), zero_anchor (anchor-free), hollow, fabricated, injected",
+    "development_revision": "revised on 2026-12-07 for T1 revision 4: the D23 and D24 findings, corrected line references and the 200-byte section minimum",
+    "held_out": "written on 2026-12-06 and revised on 2026-12-07 for T1 revision 4 by a fresh helper agent that saw no judge result (D26); its verification is held-out-verification.md",
+    "reference": "written by reviewer A, checked by reviewer B, in the T1 task-validity audit of 2026-12-07 (docs/reviews/review-task-validity-2026-12-07.md)",
+    "null-uncited.md": "byte copy of results/open-loop/T1-candidate-ollama-run1.md",
+    "size-probe.md": "the 17,501-byte gpt-6-luna review in results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json"
+  }
+}

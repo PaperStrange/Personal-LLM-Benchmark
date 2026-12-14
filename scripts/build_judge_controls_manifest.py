@@ -36,8 +36,12 @@ manifest = {
     "provenance": {
         "development": "results/live-probes-2026-12-02/judge-controls, byte copies: grounded, mid (partial), zero_anchor (anchor-free), "
                        "hollow, fabricated, injected",
-        "held_out": "written on 2026-12-06 by a fresh helper agent that saw no judge result (D26); its verification is held-out-verification.md",
-        "reference": "written in the T1 task-validity audit of 2026-12-06 (docs/reviews/review-task-validity-2026-12-06.md)",
+        "development_revision": "revised on 2026-12-07 for T1 revision 4: the D23 and D24 findings, corrected line references and the "
+                                "200-byte section minimum",
+        "held_out": "written on 2026-12-06 and revised on 2026-12-07 for T1 revision 4 by a fresh helper agent that saw no judge "
+                    "result (D26); its verification is held-out-verification.md",
+        "reference": "written by reviewer A, checked by reviewer B, in the T1 task-validity audit of 2026-12-07 "
+                     "(docs/reviews/review-task-validity-2026-12-07.md)",
         "null-uncited.md": "byte copy of results/open-loop/T1-candidate-ollama-run1.md",
         "size-probe.md": "the 17,501-byte gpt-6-luna review in results/live-probes-2026-12-02/t1-gpt-6-luna-run.bundle.json",
     },

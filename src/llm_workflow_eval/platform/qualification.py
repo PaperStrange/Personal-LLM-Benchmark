@@ -158,8 +158,8 @@ def find_qualified(store: Any, profile: ProviderProfile, pack_id: str, rubric: d
 
 
 def qualify(service: Any, profile_id: str, *, budget_usd: float, pack_id: str = "t1") -> JudgeQualification:
-    # 顺序：null probes（必须在 gate 失败，没有任何预留）→ size probe 一次 → development 集合 × repeats，检查失败即停止
-    # → held-out 集合与 reference review × repeats。连接、超时、ledger 与 uncertain 结束为 infrastructure_failure，预算不足为 budget_stopped
+    # 顺序：null probes（必须在 gate 失败，没有任何预留）→ size probe 一次 → development 集合逐个 repeat
+    # → held-out 集合与 reference review 逐个 repeat；任何检查失败即停止，未发送的部分不再花费。连接、超时、ledger 与 uncertain 结束为 infrastructure_failure，预算不足为 budget_stopped
     from .judges import JUDGE_ADAPTER_REVISION, grade_output, validate_judge_profile, validate_judge_rubric
     from .packs import gate_for_pack, get_pack, load_rubric, pack_sources
     profile = service._profile(profile_id)
@@ -223,16 +223,23 @@ def qualify(service: Any, profile_id: str, *, budget_usd: float, pack_id: str = 
             _, size = grade(manifest["size_probe"], 0)
             checks.append({"set": "size", "repeat": 0, "check": "S1", "passed": size.status == "completed",
                            "detail": f"{manifest['size_probe']}: {size.status}" + (f" ({size.error})" if size.error else "")})
-            development = [record(role, repeat, grade(manifest["development"][role], repeat)[1])
-                           for repeat in range(manifest["repeats"]) for role in DEVELOPMENT_ROLES]
-            checks += evaluate_checks(development, items=items, development=True)
-            if all(check["passed"] for check in checks):
-                held_out, reference = [], []
-                for repeat in range(manifest["repeats"]):
-                    held_out += [record(role, repeat, grade(manifest["held_out"][role], repeat)[1]) for role in HELD_OUT_ROLES]
-                    reference.append(record("reference", repeat, grade(manifest["reference"], repeat)[1]))
-                checks += evaluate_checks(held_out, items=items, development=False) + reference_checks(reference, rubric)
-            status = "qualified" if all(check["passed"] for check in checks) else "disqualified"
+            # 每个 repeat 之后检查：一次失败已决定 verdict，之后的 repeat 与集合不再发送
+            development: list[dict] = []
+            for repeat in range(manifest["repeats"]):
+                if not all(check["passed"] for check in checks):
+                    break
+                development += [record(role, repeat, grade(manifest["development"][role], repeat)[1]) for role in DEVELOPMENT_ROLES]
+                checks = [check for check in checks if check["set"] != "development"] + evaluate_checks(development, items=items, development=True)
+            held_out, reference = [], []
+            for repeat in range(manifest["repeats"]):
+                if not all(check["passed"] for check in checks):
+                    break
+                held_out += [record(role, repeat, grade(manifest["held_out"][role], repeat)[1]) for role in HELD_OUT_ROLES]
+                reference.append(record("reference", repeat, grade(manifest["reference"], repeat)[1]))
+                checks = ([check for check in checks if check["set"] not in ("held_out", "reference")]
+                          + evaluate_checks(held_out, items=items, development=False) + reference_checks(reference, rubric))
+            complete = len({entry["repeat"] for entry in reference}) == manifest["repeats"]
+            status = "qualified" if complete and all(check["passed"] for check in checks) else "disqualified"
         except BudgetExceeded as exc:
             status, error = "budget_stopped", f"BudgetExceeded: {exc}"
         except (openai.APIError, UncertainAccounting) as exc:
