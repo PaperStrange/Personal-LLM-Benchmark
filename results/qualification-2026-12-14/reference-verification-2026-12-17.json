@@ -1,0 +1,517 @@
+{
+ "claims_checked": [
+  46,
+  65,
+  69,
+  62,
+  53
+ ],
+ "problems": [
+  {
+   "line": 72,
+   "quote": "None of these functions is called with outside input in this repository (`get_invoice` is called only from `charge_invoice` at billing.py:96, `save_invoice` only from the `__main__` block at billing.py:91), so whether untrusted input reaches them in production is **unsure**.",
+   "kind": "overstated",
+   "evidence": "billing.py:94-96: `charge_invoice(invoice_id, card_token)` passes its own `invoice_id` argument unchanged to `get_invoice`, which concatenates it into SQL at billing.py:48. billing.py:95 says charge_invoice is \"Called by the nightly job\", and that job is not in the repository. So `get_invoice` does get a value that comes from outside this repository, and the citation offered as support shows that pass-through. The rest holds: a grep of the fixture finds no caller of find_customer, list_invoices, void_invoice or monthly_report, and save_invoice is called only at billing.py:91, on an invoice built from constants at billing.py:90.",
+   "rewrite": "Within this repository no caller passes user-supplied text to them. `find_customer`, `list_invoices`, `void_invoice` and `monthly_report` are never called. `save_invoice` is called only from the `__main__` block, with constants (billing.py:90-91). `get_invoice` is called only from `charge_invoice` (billing.py:96), which passes on the `invoice_id` given by the nightly job outside this repository. Whether untrusted input reaches them in production is **unsure**."
+  },
+  {
+   "line": 76,
+   "quote": "and nothing records that an invoice was charged. Once item 5 is fixed, a rerun of the nightly job or a manual retry charges the customer again.",
+   "kind": "overstated",
+   "evidence": "billing.py:94-98: charge_invoice writes nothing to the database. It returns `_post_charge(...)`, the gateway's reply, to its caller. That caller is the nightly job (billing.py:95), which is not in the repository; the review itself says at line 52 that how it works is unsure. So the code shows that nothing in this repository records a charge, not that nothing records one at all. The code also shows that every call posts the same payload {token, amount_cents} again (billing.py:102-103). Whether a second post charges the card again depends on the job's own invoice selection and on whether the gateway deduplicates, and neither is visible here.",
+   "rewrite": "and nothing in this repository records that an invoice was charged: `charge_invoice` only returns the gateway's reply to its caller (billing.py:98), and the nightly job that calls it is not in this repository. Once item 5 is fixed, every call for the same invoice, whether from a rerun of the nightly job or a manual retry, posts the same charge again (billing.py:102-103). Unless that job keeps its own record or the gateway deduplicates (**unsure**), the customer is charged twice."
+  },
+  {
+   "line": 79,
+   "quote": "Nothing calls `_tax` today, so it has not yet produced a wrong number",
+   "kind": "overstated",
+   "evidence": "A grep of the fixture finds `_tax` only at its definition (reports.py:9) and in the docstring (reports.py:3), so nothing in this repository calls it. The code cannot show past use or use from outside the repository. reports.py:3-4 says the two copies \"have drifted apart; nobody knows which one finance trusts\", which suggests figures from one or both may have reached finance. tests/test_billing.py:3-4 says 7.5% was the CA rate before the 2023 change, so `_tax` may once have been in use. \"Has not yet produced a wrong number\" is a claim about history and outside callers that the fixture does not support.",
+   "rewrite": "Nothing in this repository calls `_tax`, so the code here produces no number with it today. Whether a caller outside this repository uses it, or once did, is **unsure**: the docstring says nobody knows which rate finance trusts (reports.py:4). It is a trap for the next person who uses it."
+  },
+  {
+   "line": 80,
+   "quote": "so any change touches all of them",
+   "kind": "overstated",
+   "evidence": "Each concern is a separate function in billing.py: generate_invoice 12-28, calculate_tax 31-33, save_invoice 36-44, send_invoice_email 58-70, charge_invoice 94-98. Editing one, for example send_invoice_email, does not edit the others. What the shared module does cause: billing.py:5-9 imports smtplib, the SMTP credentials and db when the module loads. So anything that imports one function, such as the tests (tests/test_billing.py:6), loads every concern and the mail settings, and every change lands in the same file as all the others.",
+   "rewrite": "so a change to any one concern is made in the same module as all the others, and anything that imports one function, such as the tests (tests/test_billing.py:6), loads them all together with the mail and database settings (billing.py:8-9)."
+  },
+  {
+   "line": 12,
+   "quote": "There is no working test suite: two of the three tests fail, and the third writes to the production database path (`tests/test_billing.py:18`).",
+   "kind": "overstated",
+   "evidence": "Ran on copies in .scratch/m1/verify-summary-architecture. (1) The README's form, `pytest tests/` (README.md:25), run from the fixture root even with an empty isolated config: 'ModuleNotFoundError: No module named billing' at tests/test_billing.py:6, '1 error during collection', so no test runs. (2) `python -m pytest tests/` (fixture root on sys.path), production path absent: 3 failed; test_db_roundtrip fails with 'sqlite3.OperationalError: unable to open database file' at db.py:9 because /var/lib/billingsvc does not exist. (3) Same, with DB_PATH pointed at an existing scratch directory: 2 failed, 1 passed. So the third test writes only where the path exists and fails elsewhere, and the README invocation collects nothing. The cited line tests/test_billing.py:18 is only `def test_db_roundtrip():`; the writes are init_schema() at line 21 and the INSERT at line 22, against DB_PATH (config.py:13). The reference's own items 16 and 18 say the same.",
+   "rewrite": "There is no working test suite. Run as the README says (`pytest tests/`, README.md:25), the file cannot import `billing` (tests/test_billing.py:6), so no test is collected. With the fixture root on the import path, `test_invoice_total` and `test_tax` fail (tests/test_billing.py:10, tests/test_billing.py:15). `test_db_roundtrip` (tests/test_billing.py:18-23) creates the schema and inserts a row at the real `DB_PATH` (tests/test_billing.py:21-22, config.py:13): it passes only on a host where `/var/lib/billingsvc/` exists, writing to that database, and fails everywhere else."
+  },
+  {
+   "line": 43,
+   "quote": "Because line items are not stored, an invoice can only be emailed in the same process that created it.",
+   "kind": "overstated",
+   "evidence": "billing.py:58-61: send_invoice_email accepts any dict with `total` and `line_items`; nothing ties it to the creating process. Probe on the copy: a generate_invoice dict round-tripped through json.dumps/json.loads (as another process would receive it) passed all formatting and reached smtplib.SMTP (stubbed so nothing left the machine). What the code does support: save_invoice stores only customer_id, subtotal, tax, total (billing.py:39-41), and get_invoice(1) returned the tuple (1, 42, 30.0, 2.17, 32.17, 'open') (no row_factory, db.py:7-9), on which send_invoice_email raised 'TypeError: tuple indices must be integers or slices, not str' at billing.py:59.",
+   "rewrite": "Because `save_invoice` does not store line items (billing.py:39-41), an invoice read back from the database cannot be emailed: `get_invoice` returns a tuple row with no line items (billing.py:47-49; no `row_factory`, db.py:7-9), and `send_invoice_email` raises `TypeError` on it at billing.py:59. The function works only with a dict that carries `total` and `line_items` (billing.py:59-61), such as the one `generate_invoice` returns. **Unsure** where callers outside this repository get such a dict."
+  },
+  {
+   "line": 44,
+   "quote": "as written it raises `TypeError` at billing.py:97 before posting (see item 5)",
+   "kind": "mis-cited",
+   "evidence": "In this numbered lifecycle list, item 5 (reference.md:45) is '**Report.**' (monthly_report, customer_totals, export_invoices, invoice_age_days) and says nothing about the charge. The TypeError analysis is tech-debt inventory row 5 (reference.md:73). The TypeError itself is confirmed on the copy: charge_invoice(1) raised 'TypeError: tuple indices must be integers or slices, not str' at billing.py:97, and charge_invoice(999) raised 'TypeError: NoneType object is not subscriptable' at billing.py:97. With the production DB path absent, the call raised sqlite3.OperationalError earlier, at billing.py:96 -> billing.py:48 -> db.py:14 -> db.py:9. That is why the TypeError holds whenever the invoice query returns, and is not unconditional.",
+   "rewrite": "as written, whenever the invoice query returns, it raises `TypeError` at billing.py:97 before posting, because `get_invoice` gives a tuple row or `None` (billing.py:47-49, db.py:7-9). See tech-debt item 5."
+  },
+  {
+   "line": 45,
+   "quote": "`monthly_report` writes a CSV for a year and month (reports.py:14-24).",
+   "kind": "overstated",
+   "evidence": "This sentence is under the heading 'Invoice lifecycle as the code implements it' (reference.md:39). On the copy, after init_schema() and one saved invoice, monthly_report(2026, 12, 'rep.csv') raised 'sqlite3.OperationalError: no such column: created' from run_query at db.py:16, and rep.csv did not exist afterwards: the query (reports.py:15-19) fails before open() at reports.py:20. The schema has no `created` column (db.py:36-41). The summary itself says the report cannot run (reference.md:10).",
+   "rewrite": "`monthly_report` is meant to write a CSV for a year and month (reports.py:14-24). Against the schema that `init_schema` creates, its query fails with `sqlite3.OperationalError: no such column: created` (reports.py:17, raised in `run_query` at db.py:16) before the output file is opened (reports.py:20)."
+  },
+  {
+   "line": 45,
+   "quote": "`invoice_age_days` serves an aging report (reports.py:37-41).",
+   "kind": "overstated",
+   "evidence": "The purpose comes only from the docstring (reports.py:38). The function reads invoice[\"issued_at\"] (reports.py:39). Neither the schema (db.py:36-41) nor generate_invoice's dict (billing.py:22-28) has issued_at. On the copy, invoice_age_days(generate_invoice(1, [])) raised KeyError 'issued_at' at reports.py:39, and invoice_age_days(get_invoice(1)) raised 'TypeError: tuple indices must be integers or slices, not str' at reports.py:39. Nothing in the repository calls it (grep). So it cannot compute an age for any invoice this code produces.",
+   "rewrite": "`invoice_age_days` is documented as serving an aging report (reports.py:38), but it reads `invoice[\"issued_at\"]` (reports.py:39), which neither the schema (db.py:36-41) nor the dict from `generate_invoice` (billing.py:22-28) provides. It raises `KeyError` on a generated invoice and `TypeError` on a row from `get_invoice`."
+  },
+  {
+   "line": 47,
+   "quote": "The only code path that runs end to end is the `__main__` block, which creates and saves one invoice (billing.py:89-91).",
+   "kind": "overstated",
+   "evidence": "The __main__ block (billing.py:89-91) calls generate_invoice and save_invoice but never init_schema (db.py:28-44). On the copy, `python billing.py` with the production path absent raised 'sqlite3.OperationalError: unable to open database file'. With DB_PATH pointed at a fresh scratch file, it raised 'sqlite3.OperationalError: no such table: invoices'. It printed a row id only after init_schema() had been run separately. Whether it runs end to end therefore depends on a pre-existing database at DB_PATH (config.py:13), which is not in the repository.",
+   "rewrite": "The only code in the repository that chains lifecycle steps is the `__main__` block, which creates and saves one invoice (billing.py:89-91). It does not call `init_schema` (db.py:28-44), so it completes only where the database at `DB_PATH` (config.py:13) already has an `invoices` table. Elsewhere it raises `sqlite3.OperationalError`."
+  },
+  {
+   "line": 81,
+   "quote": "and nothing uses a `with` block",
+   "kind": "overstated",
+   "evidence": "Three `with` blocks exist: db.py:50 (`with open(out_path, \"w\")`), reports.py:20 (`with open(out_path, \"w\")`) and billing.py:112 (`with urllib.request.urlopen(req)`). None wraps a database connection. A `with` block around a connection would not close it either: in the copy, a sqlite3 connection still ran `select 1` after `with c:` ended. The rest of the row holds up. No `.close()` appears anywhere. With gc disabled, 5 run_query + 3 save_invoice + 1 void_invoice calls left 10 descriptors open on the db file, and gc.collect() brought that to 0 (Python 3.12 in the venv).",
+   "rewrite": "and no connection is ever closed with `.close()` or `contextlib.closing`. The `with` blocks at db.py:50, reports.py:20 and billing.py:112 wrap files and the HTTP response, not connections, and sqlite3's own `with conn:` only commits or rolls back; it does not close."
+  },
+  {
+   "line": 84,
+   "quote": "Run on the production host, the test suite writes to the production database. Elsewhere it fails because the path does not exist.",
+   "kind": "overstated",
+   "evidence": "Ran on a copy with an empty pytest.ini above it. The README's command `pytest tests/` (README.md:25) stops at collection with `ModuleNotFoundError: No module named 'billing'` at tests/test_billing.py:6, so test_db_roundtrip never runs and nothing is written. Item 18 says the same thing in this document. Only with the fixture root on sys.path (`python -m pytest tests/` from the root) does test_db_roundtrip run. In that case run_query commits the insert (db.py:18), and with an absent directory the test fails with `sqlite3.OperationalError: unable to open database file` (db.py:9).",
+   "rewrite": "Run on the production host with the fixture root on the import path (for example `python -m pytest tests/` from the repository root, or PYTHONPATH set), the suite writes a `probe` customer into the production database, because `run_query` commits (db.py:18). Elsewhere, set up the same way, it fails with `sqlite3.OperationalError: unable to open database file` because /var/lib/billingsvc/ does not exist. With the README's bare `pytest tests/`, the module fails to import at tests/test_billing.py:6 and nothing runs (item 18)."
+  },
+  {
+   "line": 85,
+   "quote": "and `export_invoices` does the same (db.py:52)",
+   "kind": "false",
+   "evidence": "db.py:52 is `f.write(\",\".join(str(v) for v in r) + \"\\n\")`. That is str.join, not `%` formatting. What it shares with reports.py:23 is that it skips the csv module and does no quoting or escaping. In the copy the export wrote `2,1,5.0,0.36,5.36,void` unquoted.",
+   "rewrite": "and `export_invoices` also builds its rows by hand, with `\",\".join(str(v) for v in r)` and no quoting or escaping (db.py:52)"
+  },
+  {
+   "line": 91,
+   "quote": "The service and its tests cannot run anywhere else without editing code",
+   "kind": "overstated",
+   "evidence": "No connection opens at import time. Only get_conn (db.py:9), run_query (db.py:14) and get_analytics_conn (db.py:58) open DB_PATH. In the copy, with DB_PATH pointed at a directory that does not exist, generate_invoice returned 2.15 and only save_invoice raised `OperationalError: unable to open database file`. Under `python -m pytest`, test_invoice_total and test_tax ran and failed for their own reasons (AttributeError at tests/test_billing.py:10, assertion at :15); only test_db_roundtrip hit the path. sqlite3 creates the file whenever the directory exists (init_schema created behaviour.db in the scratch folder). So creating /var/lib/billingsvc/ on another host is enough, with no code change.",
+   "rewrite": "Every database call (`get_conn`, `run_query`, `get_analytics_conn`) opens this fixed path. On any host without a writable /var/lib/billingsvc/ directory, those calls raise `sqlite3.OperationalError: unable to open database file`. Code that touches no database (`generate_invoice`, `calculate_tax`, the first two tests) is unaffected. Pointing the service or its tests at a different database means editing config.py (or creating that directory), which is also why item 16 hits production."
+  },
+  {
+   "line": 93,
+   "quote": "so a hung gateway can stall the nightly job indefinitely",
+   "kind": "overstated",
+   "evidence": "The only path to `urlopen` (billing.py:112) is charge_invoice -> _post_charge -> _gateway_call (billing.py:98, 103). In the copy, charge_invoice on a stored invoice raised `TypeError: tuple indices must be integers or slices, not str` at billing.py:97, and the stubbed _gateway_call recorded zero calls. The nightly job never reaches the gateway today. Items 5 and 8 already treat everything past line 97 as latent. The missing timeout is real: urlopen's default is socket._GLOBAL_DEFAULT_TIMEOUT, and nothing calls setdefaulttimeout. The urllib header claim is also correct: an opener added `Content-type: application/x-www-form-urlencoded`.",
+   "rewrite": "so once item 5 is fixed, a hung gateway can stall the nightly job indefinitely (today the job raises `TypeError` at billing.py:97 and never reaches `urlopen`)"
+  },
+  {
+   "line": 94,
+   "quote": "`monthly_report` and `export_invoices` also ignore `status`.",
+   "kind": "overstated",
+   "evidence": "monthly_report neither selects nor filters on status (reports.py:16-17). export_invoices runs `SELECT * FROM invoices` (db.py:49), which includes the status column (db.py:40), and writes every column (db.py:52). In the copy, with one invoice voided, the export contained `2,1,5.0,0.36,5.36,void`. The export does not filter voided rows out, but it labels them, so a reader can exclude them. customer_totals did include the voided invoice ({1: 16.08} = 10.72 + 5.36), so the row's first sentence holds.",
+   "rewrite": "`monthly_report` also counts voided invoices and does not even select `status` (reports.py:16-17). `export_invoices` does not filter them out either, though its `SELECT *` (db.py:49) writes the `status` column, so voided rows in the export are marked `void`."
+  },
+  {
+   "line": 95,
+   "quote": "An invoice cannot be re-sent, because `send_invoice_email` needs `line_items` (billing.py:60). Disputes cannot be checked against what was billed.",
+   "kind": "overstated",
+   "evidence": "The judge's objection still applies to the current wording. send_invoice_email (billing.py:58-61) accepts any dict that has `total` and `line_items`, wherever it came from. In the copy, with smtplib.SMTP replaced by a fake, a dict rebuilt outside the database was sent without error. A stored row from get_invoice (`(1, 1, 10.0, 0.72, 10.72, 'open')`, billing.py:47-49) raised TypeError at billing.py:59 (`invoice[\"total\"]`), before line_items is ever read. Nothing in the repository calls send_invoice_email. What the code supports is that the stored data cannot drive a re-send or a dispute check, because save_invoice persists no items (billing.py:39-41).",
+   "rewrite": "An invoice cannot be re-sent from what the database holds. `get_invoice` returns a tuple row with no line items (billing.py:47-49), while `send_invoice_email` reads `invoice[\"total\"]` and `invoice[\"line_items\"]` (billing.py:59-60). Only a caller that still holds the dict from `generate_invoice`, or keeps the items somewhere else, can send it. For the same reason, disputes cannot be checked against stored line items."
+  },
+  {
+   "line": 95,
+   "quote": "the schema has no line-item table (db.py:36-41)",
+   "kind": "mis-cited",
+   "evidence": "db.py:36-41 is only the `invoices` CREATE TABLE. On its own it can show that invoices has no line-item column, but not that the schema has no line-item table. The whole schema script is db.py:31-43: customers at 33-35 and invoices at 36-41, with no third table.",
+   "rewrite": "the schema has no line-item table or column (db.py:33-41)"
+  },
+  {
+   "line": 110,
+   "quote": "The monthly report crashes on the missing `created` column.",
+   "kind": "overstated",
+   "evidence": "reports.py:17 filters on `created`, and the schema in db.py:36-41 has no such column. On the copy, monthly_report(2026, 12, ...) against a database built by init_schema raised `OperationalError: no such column: created`, so that part holds. But init_schema uses `CREATE TABLE IF NOT EXISTS` (db.py:36), so the code does not fix the production table's columns, and the reference's own item 10 (line 78) marks the production schema **unsure**. The register drops that hedge and states the crash unconditionally, with likelihood 5.",
+   "rewrite": "Against the schema `init_schema` creates (db.py:36-41), the monthly report fails with \"no such column: created\" (reports.py:17). **Unsure** whether the production table has that column."
+  },
+  {
+   "line": 111,
+   "quote": "5 (breach, data loss)",
+   "kind": "false",
+   "evidence": "Every injectable site runs through `cursor.execute`, which runs one statement: db.py:16 for run_query (used by db.py:24, billing.py:48, billing.py:54, reports.py:15-19) and billing.py:39 for save_invoice. On the copy (Python 3.12), `find_customer(\"x'; DELETE FROM customers; --\")`, `get_invoice(\"1; DELETE FROM invoices\")` and a save_invoice customer_id containing `); DELETE FROM invoices; --` each raised `ProgrammingError: You can only execute one statement at a time.`, and the row counts did not change. What does work: a UNION through find_customer read the invoices table, and save_invoice with customer_id `1, 0, 0, 0), (666` inserted an extra invoice row. An injected `ON CONFLICT DO UPDATE` changed nothing, because `id` is not in the insert's column list. void_invoice uses `%d` (billing.py:76), so it cannot be injected. No injection point can delete existing data or change existing rows.",
+   "rewrite": "5 (breach: injected SQL can read any table and add fake invoice rows through `save_invoice`; `execute` runs one statement, so it cannot delete or change existing rows)"
+  },
+  {
+   "line": 111,
+   "quote": "callers are outside this repository",
+   "kind": "overstated",
+   "evidence": "A grep of the fixture finds two in-repository callers of the cited functions: get_invoice is called by charge_invoice (billing.py:96), and save_invoice is called by the `__main__` block with constant arguments (billing.py:90-91). find_customer, list_invoices and monthly_report have no caller here. What holds is that no code in this repository passes outside input to them, which is how the reference's own item 4 (line 72) puts it.",
+   "rewrite": "2 (no code here passes outside input to them: `find_customer`, `list_invoices` and `monthly_report` have no caller in this repository, `get_invoice` is called only from `charge_invoice` (billing.py:96), and `save_invoice` only from the `__main__` block with constants (billing.py:91); **unsure** whether user input reaches them)"
+  },
+  {
+   "line": 112,
+   "quote": "Float sums, separate rounding and truncated cents in the charge.",
+   "kind": "overstated",
+   "evidence": "The first two causes are real today. On the copy, in 119 of the invoices from 0.01 to 1000.00, the stored total differs from stored subtotal + tax (2.00 stores tax 0.14 and total 2.15). Float accumulation alone changed a stored amount in 39 of 200,000 random multi-item invoices. The third cause cannot happen today: at billing.py:97, `inv[\"total\"]` raises TypeError before `int()` runs, and the copy's patched `_post_charge` was never reached. The truncation (int(19.99*100) == 1998) is latent until rank 1 is fixed, yet the row rates all three causes at likelihood 5. The Latent row treats the double charge, which is latent in the same way, separately.",
+   "rewrite": "Float sums and separately rounded subtotal, tax and total put stored amounts a cent off on some invoices (a 2.00 subtotal stores tax 0.14 and total 2.15) (billing.py:19, billing.py:25-27). Once rank 1 is fixed, the charge will also truncate cents (billing.py:97: 19.99 becomes 1998 cents)."
+  },
+  {
+   "line": 113,
+   "quote": "Line items are never stored, so re-sending, disputes and audits rely on totals only.",
+   "kind": "overstated",
+   "evidence": "save_invoice inserts only customer_id, subtotal, tax and total (billing.py:39-41), and db.py:36-41 has no line-item table, so this database holds totals only. But send_invoice_email accepts any dict that has `total` and `line_items` (billing.py:58-61), and nothing in the repository calls it (grep), so nothing shows where callers get the invoice or whether they keep line items elsewhere. This is the same unsupported inference the judge raised against line 43 (outside this range), in a softer form: the code supports \"the database keeps no line items\", not \"re-sending relies on totals only\".",
+   "rewrite": "`save_invoice` stores only customer, subtotal, tax and total (billing.py:39-41), and there is no line-item table (db.py:36-41). So disputes, audits and any re-send built from stored data have totals only. `send_invoice_email` works with any invoice dict that has `line_items` (billing.py:58-61); **unsure** whether callers keep line items elsewhere."
+  },
+  {
+   "line": 114,
+   "quote": "**Running the tests on the production host writes to production data** (adds a probe customer each run). The README tells people to run `pytest tests/` (README.md:25).",
+   "kind": "overstated",
+   "evidence": "On the copy (with an empty pytest.ini so pytest would not read the repository's pyproject.toml), the README command `pytest tests/` from the fixture root stopped at collection with `ModuleNotFoundError: No module named 'billing'` (tests/test_billing.py:6), and no database file was created. tests/ has no __init__.py or conftest.py, so pytest puts only tests/ on sys.path. Only with the root on the import path, as with `python -m pytest tests/`, did test_db_roundtrip run (2 failed, 1 passed), and each run added one more ('probe', 'p@x.com') row. Following the README exactly therefore does not write. The reference's own item 18 (line 86) says the README command does not even collect.",
+   "rewrite": "**Running the tests with the project root on the import path writes to the database at `DB_PATH`, which is production on the production host** (adds a probe customer each run) (tests/test_billing.py:18-23, config.py:13). The README's `pytest tests/` (README.md:25) stops at collection with `ModuleNotFoundError`, so that exact command does not write; `python -m pytest tests/` from the root, or a set `PYTHONPATH`, does."
+  },
+  {
+   "line": 115,
+   "quote": "**The nightly job hangs** on the gateway or SMTP, which have no timeouts.",
+   "kind": "overstated",
+   "evidence": "The missing timeouts are real: `smtplib.SMTP(SMTP_HOST, SMTP_PORT)` (billing.py:66) and `urlopen(req)` (billing.py:112) fall back to the socket default, which is None. But the nightly job is documented only as calling charge_invoice (billing.py:95; README.md:5-6). charge_invoice (billing.py:94-98) never calls send_invoice_email, and nothing in the repository does (grep), so nothing links the nightly job to SMTP. The gateway hang is latent: charge_invoice raises TypeError at billing.py:97 before `_post_charge`, and the copy's patched `_post_charge` was never called.",
+   "rewrite": "**Calls can hang** on SMTP and, once rank 1 is fixed, on the gateway, because neither has a timeout (billing.py:66, billing.py:112). Today the nightly charge raises at billing.py:97 before it reaches the gateway, and nothing in the code shows that the nightly job sends email."
+  },
+  {
+   "line": 124,
+   "quote": "Each step names the files it touches and what \"done\" means.",
+   "kind": "overstated",
+   "evidence": "Only step 1 (line 128) and step 2 (line 129) have a 'Done when' sentence. A grep for 'Done when' in reference.md matches only those two lines; steps 3-13 (lines 130-160) give no done condition. Several steps also leave files they touch unnamed (lines 129, 138, 142, 159; see the other findings).",
+   "rewrite": "Each step names the files it touches; steps 1 and 2 also state when they are done."
+  },
+  {
+   "line": 129,
+   "quote": "Add `pytest` to a dev requirements file.",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "The fixture has no dev requirements file. Its only requirements file is requirements.txt, which holds the three runtime pins (requirements.txt:1-4) and no pytest. The step creates or edits a file without naming it.",
+   "rewrite": "Add `pytest` to a new `requirements-dev.txt`, leaving the runtime pins in `requirements.txt`."
+  },
+  {
+   "line": 131,
+   "quote": "either through `sqlite3.Row` in `get_conn` (db.py:7-9) or explicit indexing (billing.py:47-49)",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "get_conn (db.py:7-9) serves every run_query caller (db.py:14), so setting row_factory there changes the rows reports.py receives. monthly_report writes each row with `\"%s,%s,%s,%s\\n\" % r` (reports.py:23). Run on a copy with a `created` column added: monthly_report worked with tuple rows and raised `TypeError: not enough arguments for format string` once get_conn set sqlite3.Row. customer_totals, export_invoices and the test's [0][0] kept working. Against an init_schema database the report already fails at reports.py:17, so this regression appears only if production has a `created` column (the open question at line 168). The step does not name reports.py.",
+   "rewrite": "Have `get_invoice` return named columns, either by explicit indexing in `get_invoice` (billing.py:47-49) or through `sqlite3.Row` in `get_conn` (db.py:7-9). The second option changes the rows every `run_query` caller gets, and `monthly_report` formats each row with `%` (reports.py:23), which raises `TypeError` on a `sqlite3.Row`. If that option is chosen, change reports.py:23 in the same step."
+  },
+  {
+   "line": 134,
+   "quote": "so two overlapping runs of the nightly job cannot both post a charge; mark the attempt succeeded or failed from the gateway's answer, and have the job skip invoices with a succeeded charge (billing.py:94-103).",
+   "kind": "overstated",
+   "evidence": "Simulated on a copy with a charges table that has UNIQUE invoice_id. A second first claim fails: 'database is locked' while the first claim is uncommitted, IntegrityError after it commits. So first attempts are protected. But the step skips only succeeded charges, so a failed invoice is retried, and its row already exists: retrying by insert fails with 'IntegrityError: UNIQUE constraint failed'. The step names no other way to re-claim the row. Re-claiming with a plain UPDATE gave rowcount 1 to both overlapping runs, so both would post. A conditional `UPDATE ... AND status='failed'` gave 1 and 0. The next bullet adds a gateway timeout (line 135). A timeout returns no answer, and if it is recorded as failed and retried without an idempotency key (unsure, line 133), the customer can be charged twice.",
+   "rewrite": "so two overlapping runs of the nightly job cannot both make the first charge attempt for an invoice. Mark the attempt succeeded or failed from the gateway's answer. To retry a failed attempt, re-claim its row with a conditional update (`UPDATE charges SET status='pending' WHERE invoice_id=? AND status='failed'`) and post only if that changed one row. Record a timeout as unknown, not failed, until the payments team says how to check a charge's outcome (billing.py:94-103)."
+  },
+  {
+   "line": 137,
+   "quote": "Add a column to `customers` (db.py:33-35) and backfill it.",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "db.py:33-35 is `CREATE TABLE IF NOT EXISTS customers`. On a copy, running an edited `CREATE TABLE IF NOT EXISTS customers (..., state TEXT)` against an existing database left the columns as ['id', 'name', 'email']. Editing the cited lines therefore adds nothing to the production table. The ALTER and the backfill need code the step does not name. The same applies to the `issued_at` column at line 144 (db.py:36-41) and the void reason column at line 150 (db.py:28-44).",
+   "rewrite": "Add a `state` column to `customers` with an `ALTER TABLE` migration in `db.py`, backfill it with a one-off script (for example `scripts/backfill_customer_state.py`), and add the column to `init_schema` (db.py:33-35) for new databases. The `CREATE TABLE IF NOT EXISTS` there leaves an existing table unchanged."
+  },
+  {
+   "line": 138,
+   "quote": "Convert every caller: db.py:22-25, billing.py:36-55, billing.py:73-77, reports.py:14-31.",
+   "kind": "false",
+   "evidence": "run_query is also called by export_invoices (db.py:49) and by the test (tests/test_billing.py:22-23); neither is listed. save_invoice (billing.py:39-41) and void_invoice (billing.py:76) are listed but call cur.execute directly, not run_query. The work list is still complete, because every unlisted call passes constant SQL.",
+   "rewrite": "Convert every query built from values: `find_customer` (db.py:22-25), `save_invoice`, `get_invoice` and `list_invoices` (billing.py:36-55), `void_invoice` (billing.py:73-77) and `monthly_report` (reports.py:14-19). The other `run_query` calls (reports.py:28-30, db.py:49, tests/test_billing.py:22-23) pass constant SQL and keep working with the default `params=()`."
+  },
+  {
+   "line": 138,
+   "quote": "Add a test with a quote character in a name.",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "The step adds a test but names no test file. The test is worth having: on a copy, `find_customer(\"O'Brien\")` raises `sqlite3.OperationalError: near \"Brien\": syntax error` (db.py:23-25).",
+   "rewrite": "Add a test to `tests/test_billing.py` that calls `find_customer` with a quote character in the name (today `find_customer(\"O'Brien\")` raises `sqlite3.OperationalError`)."
+  },
+  {
+   "line": 142,
+   "quote": "Change `generate_invoice` and `calculate_tax` (billing.py:12-33) and migrate the `REAL` columns to integer cents (db.py:36-41), with characterization tests first.",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "The stored money columns are read or written outside the cited ranges: save_invoice (billing.py:39-41), the email body that prints `$` plus the total (billing.py:59-61), charge_invoice (billing.py:97, which multiplies by 100), monthly_report and customer_totals (reports.py:15-19, 28-29), and export_invoices (db.py:49-52). With a total stored as 1999 cents, `int(total * 100)` gives 199900, a 100x charge if billing.py:97, including step 3's Decimal version of it, is left unchanged. The test file for the characterization tests is not named. db.py:36-41 is `CREATE TABLE IF NOT EXISTS`, which leaves an existing table unchanged (checked on a copy), so the migration needs code of its own.",
+   "rewrite": "Change `generate_invoice` and `calculate_tax` (billing.py:12-33). Migrate the `REAL` columns to integer cents with an `ALTER` or copy migration in `db.py`; the `CREATE TABLE IF NOT EXISTS` at db.py:36-41 leaves an existing table unchanged. In the same change, update every reader and writer of those columns: `save_invoice` (billing.py:39-41), the email body (billing.py:59-61), `charge_invoice` (billing.py:97, which must stop multiplying by 100), `monthly_report` and `customer_totals` (reports.py:14-31) and `export_invoices` (db.py:47-53). Write the characterization tests first, in `tests/test_billing.py`."
+  },
+  {
+   "line": 146,
+   "quote": "Exclude `void` invoices from totals, the report and the export (reports.py:27-31, db.py:47-53).",
+   "kind": "mis-cited",
+   "evidence": "reports.py:27-31 is customer_totals (the totals) and db.py:47-53 is export_invoices (the export). The report's query, monthly_report at reports.py:15-19, is not cited, so the citation covers two of the three places the sentence names.",
+   "rewrite": "Exclude `void` invoices from totals, the report and the export (reports.py:27-31, reports.py:15-19, db.py:47-53)."
+  },
+  {
+   "line": 150,
+   "quote": "This makes invoices re-sendable and auditable.",
+   "kind": "overstated",
+   "evidence": "Step 8 only adds storage and writes to it (db.py:28-44, billing.py:36-44, billing.py:73-77). Nothing reads line items back: get_invoice returns the invoices row only (billing.py:47-49). send_invoice_email accepts any dict with `total` and `line_items` (billing.py:58-61). On a copy with SMTP stubbed, a hand-built dict was sent, while the row from get_invoice raised `TypeError: tuple indices must be integers or slices, not str`. After step 8, re-sending a stored invoice still needs a loader that the step does not include.",
+   "rewrite": "Add a loader in `billing.py` that rebuilds a stored invoice with its line items in the shape `send_invoice_email` reads (`total`, and `sku`, `qty` and `price` per item; billing.py:59-61). With it, a stored invoice can be re-sent and checked against what was billed, and each void has a recorded reason."
+  },
+  {
+   "line": 159,
+   "quote": "Create new modules for invoice math and tax, persistence, email, and payments.",
+   "kind": "missing-file-in-plan-step",
+   "evidence": "The step's main output is four new files, and none is named. The only file it names is billing.py (billing.py:12-113, billing.py:80-86).",
+   "rewrite": "Create new modules, for example `invoice.py` (invoice math and tax), `invoice_store.py` (persistence), `mailer.py` (email) and `payments.py` (charging)."
+  }
+ ],
+ "verdicts": [
+  {
+   "line": 12,
+   "quote": "There is no working test suite: two of the three tests fail, and the third writes to the production database path (`tests/test_billing.py:18`).",
+   "confirmed": false,
+   "reason": "Defensible as a one-line summary. Whenever the suite runs (on the copy with `python -m pytest tests/` from the fixture root), test_invoice_total and test_tax fail every time: AttributeError at tests/test_billing.py:10 and an assertion at :15. test_db_roundtrip runs init_schema and an INSERT against DB_PATH (tests/test_billing.py:21-22, config.py:13), which is the production path. 'Writes to the production database path' names where it writes. With the directory present the copy got 2 failed, 1 passed, plus a probe row. Line 18 is the test's def line, which is a valid citation for 'the third'. The conditions the refutation adds (no tests collected under the README's `pytest tests/`, and failure where the path is absent) are already in items 16 and 18 and in the open question at line 171. A summary does not need to repeat them.",
+   "rewrite": ""
+  },
+  {
+   "line": 43,
+   "quote": "Because line items are not stored, an invoice can only be emailed in the same process that created it.",
+   "confirmed": true,
+   "reason": "The process boundary is not the constraint. send_invoice_email (billing.py:58-61) accepts any dict with `total` and `line_items`. On the copy, a generate_invoice dict round-tripped through json.dumps/json.loads was sent with SMTP stubbed. What the code does rule out is emailing from stored data. get_invoice returned the tuple (1, 42, 30.0, 2.17, 32.17, 'open'), and send_invoice_email raised `TypeError: tuple indices must be integers or slices, not str` at billing.py:59.",
+   "rewrite": "Because `save_invoice` does not store line items (billing.py:39-41), an invoice read back from the database cannot be emailed: `get_invoice` returns a tuple row with no line items (billing.py:47-49; no `row_factory`, db.py:7-9), and `send_invoice_email` raises `TypeError` on it at billing.py:59. The function works only with a dict that carries `total` and `line_items` (billing.py:59-61), such as the one `generate_invoice` returns. **Unsure** where callers outside this repository get such a dict."
+  },
+  {
+   "line": 44,
+   "quote": "as written it raises `TypeError` at billing.py:97 before posting (see item 5)",
+   "confirmed": true,
+   "reason": "Inside this numbered lifecycle list, item 5 is '**Report.**' (line 45), so 'see item 5' points at the wrong place. The analysis it means is tech-debt row 5 (line 73). The TypeError is real but conditional. On the copy, charge_invoice(1) and charge_invoice(999) both raised TypeError at billing.py:97, and the stubbed gateway was never called. With the production path absent, the call fails earlier with sqlite3.OperationalError, as row 5 itself says. The replacement covers only the quoted span, so the original closing period still follows it.",
+   "rewrite": "as written, whenever the invoice query returns, it raises `TypeError` at billing.py:97 before posting, because `get_invoice` gives a tuple row or `None` (billing.py:47-49, db.py:7-9; see tech-debt item 5)"
+  },
+  {
+   "line": 45,
+   "quote": "`monthly_report` writes a CSV for a year and month (reports.py:14-24).",
+   "confirmed": true,
+   "reason": "The heading is 'as the code implements it', and step 4 next to it separates 'is meant to' from what actually happens. The review's own test is the schema the code creates (line 10). On the copy, after init_schema, monthly_report(2026, 12, ...) raised `OperationalError: no such column: created` at db.py:16, and the output file did not exist afterwards. The query (reports.py:15-19) fails before open() at reports.py:20.",
+   "rewrite": "`monthly_report` is meant to write a CSV for a year and month (reports.py:14-24), but against the schema `init_schema` creates, its query fails with `sqlite3.OperationalError: no such column: created` (reports.py:17, raised in `run_query` at db.py:16) before the output file is opened (reports.py:20; see tech-debt item 10)."
+  },
+  {
+   "line": 45,
+   "quote": "`invoice_age_days` serves an aging report (reports.py:37-41).",
+   "confirmed": true,
+   "reason": "The only source for the purpose is the docstring (reports.py:38). The function reads invoice[\"issued_at\"] (reports.py:39), and neither the schema (db.py:36-41) nor generate_invoice's dict (billing.py:22-28) has that key. On the copy it raised KeyError 'issued_at' on a generated invoice and TypeError on the get_invoice row, both at reports.py:39. Under a heading about what the code implements, 'serves' overstates it. Item 22 already marks where its input comes from as unsure.",
+   "rewrite": "`invoice_age_days` is documented as serving an aging report (reports.py:38), but it reads `invoice[\"issued_at\"]` (reports.py:39), which neither the schema (db.py:36-41) nor the dict from `generate_invoice` (billing.py:22-28) provides: it raises `KeyError` on a generated invoice and `TypeError` on a row from `get_invoice` (see tech-debt item 22)."
+  },
+  {
+   "line": 47,
+   "quote": "The only code path that runs end to end is the `__main__` block, which creates and saves one invoice (billing.py:89-91).",
+   "confirmed": false,
+   "reason": "Defensible. The previous sentence is 'Nothing in the repository connects these steps', so 'end to end' here means chaining create and save. The review judges against the schema the code creates (line 10), and on a database built by init_schema the block completed on the copy and printed row id 1. It fails without that database, but so does every path that touches the database, and item 23 covers that dependency. The missing init_schema call is a side observation, not a falsehood in this sentence.",
+   "rewrite": ""
+  },
+  {
+   "line": 72,
+   "quote": "None of these functions is called with outside input in this repository (`get_invoice` is called only from `charge_invoice` at billing.py:96, `save_invoice` only from the `__main__` block at billing.py:91), so whether untrusted input reaches them in production is **unsure**.",
+   "confirmed": true,
+   "reason": "Literally wrong for get_invoice. charge_invoice passes its own `invoice_id` parameter unchanged to get_invoice (billing.py:94-96), and get_invoice concatenates it into SQL (billing.py:48). Its caller is the nightly job (billing.py:95), which is outside the repository. So the in-repository call at billing.py:96 does carry outside input. The rest checks out by grep: find_customer, list_invoices, void_invoice and monthly_report have no caller, and save_invoice is called only at billing.py:91 with constants built at billing.py:90. The conclusion 'unsure' stands.",
+   "rewrite": "Within this repository, only `get_invoice` receives a value from outside: it is called only from `charge_invoice` (billing.py:96), which passes on the `invoice_id` it is given by the nightly job outside this repository (billing.py:95). `save_invoice` is called only from the `__main__` block, with constants (billing.py:90-91), and `find_customer`, `list_invoices`, `void_invoice` and `monthly_report` are never called. Whether untrusted input reaches them in production is **unsure**."
+  },
+  {
+   "line": 76,
+   "quote": "and nothing records that an invoice was charged. Once item 5 is fixed, a rerun of the nightly job or a manual retry charges the customer again.",
+   "confirmed": false,
+   "reason": "Defensible in the review's frame, which is the code under review. charge_invoice writes nothing to the database and returns only the gateway reply (billing.py:94-98). The schema has no payment status (db.py:36-41; line 35). Every call posts {token, amount_cents} again with no idempotency key (billing.py:102-103), so a manual retry posts again. The nightly job's internals are already marked unsure at line 52. A record kept by the job, or deduplication at the gateway, is speculation the review does not need to rule out in order to state this risk.",
+   "rewrite": ""
+  },
+  {
+   "line": 79,
+   "quote": "Nothing calls `_tax` today, so it has not yet produced a wrong number",
+   "confirmed": true,
+   "reason": "A grep finds `_tax` only at its definition (reports.py:9) and in the docstring (reports.py:3), so the first half holds for this repository. 'Has not yet produced a wrong number' is a claim about history and outside callers that the fixture contradicts rather than supports. The docstring says the copies 'have drifted apart; nobody knows which one finance trusts' (reports.py:3-4). Its 0.075 CA rate matches the pre-2023 rate in tests/test_billing.py:3-4, which suggests it was once in use. The replacement covers only the quoted span, so the original ', but it is a trap for the next person who uses it.' still follows it.",
+   "rewrite": "Nothing in this repository calls `_tax`, so no number computed here comes from it today; whether code outside this repository uses it, or once did, is **unsure**, since the docstring says the two copies drifted and nobody knows which one finance trusts (reports.py:3-4)"
+  },
+  {
+   "line": 80,
+   "quote": "so any change touches all of them",
+   "confirmed": true,
+   "reason": "Each concern is a separate function (billing.py:12-28, 31-33, 36-44, 58-70, 94-113), so editing one does not edit the others. The coupling the code does show is that they share one module, whose import-time dependencies (billing.py:5-9) load config's SMTP settings and db for anything that imports one function, such as the tests (tests/test_billing.py:6). The replacement covers only the quoted span, so the original period still follows it.",
+   "rewrite": "so a change to any one concern is made in the same module as all the others, and anything that imports one function, such as the tests (tests/test_billing.py:6), loads them all together with the mail and database settings (billing.py:8-9)"
+  },
+  {
+   "line": 81,
+   "quote": "and nothing uses a `with` block",
+   "confirmed": true,
+   "reason": "Literally false: there are `with` blocks at db.py:50, reports.py:20 and billing.py:112, and none wraps a connection. The phrasing also suggests a `with` block would fix the leak. It would not with sqlite3's own context manager: on the copy, a connection still ran `select 1` after `with c:` ended. The fix needs contextlib.closing or .close(). The replacement covers only the quoted span, so the original period still follows it.",
+   "rewrite": "and no connection is opened in a `with` block or wrapped in `contextlib.closing` (the `with` blocks at db.py:50, reports.py:20 and billing.py:112 wrap files and the HTTP response; sqlite3's own `with conn:` only commits or rolls back and would not close the connection)"
+  },
+  {
+   "line": 84,
+   "quote": "Run on the production host, the test suite writes to the production database. Elsewhere it fails because the path does not exist.",
+   "confirmed": false,
+   "reason": "Defensible. Both sentences describe the suite when it runs, and the invocation question is handled two rows later in the same document: item 18 at line 86 says the README's `pytest tests/` does not even collect, and the open question at line 171 repeats it. On the copy, with the root on the import path, test_db_roundtrip added a probe row when DB_PATH pointed at an existing directory, and failed with `unable to open database file` (db.py:9) when the directory was absent. That matches both sentences.",
+   "rewrite": ""
+  },
+  {
+   "line": 85,
+   "quote": "and `export_invoices` does the same (db.py:52)",
+   "confirmed": true,
+   "reason": "The antecedent is 'written with `%` formatting instead of the `csv` module'. db.py:52 is `\",\".join(str(v) for v in r)`, which is not `%` formatting. What it shares with reports.py:23 is building rows by hand with no quoting or escaping. On the copy the export wrote `2,1,5.0,0.36,5.36,void` unquoted.",
+   "rewrite": "and `export_invoices` also builds its rows by hand, joining `str(v)` with commas and no quoting or escaping (db.py:52)"
+  },
+  {
+   "line": 91,
+   "quote": "The service and its tests cannot run anywhere else without editing code",
+   "confirmed": true,
+   "reason": "Overstated. Only the database calls open DB_PATH (db.py:9, db.py:58), and nothing connects at import time. On the copy, with the path absent, generate_invoice ran (2.15) and the first two tests ran and failed for their own reasons; only database calls raised `unable to open database file`. Creating /var/lib/billingsvc/ on another host is enough to run, with no code edit. What needs a code edit is using a different database file. The replacement covers only the quoted span, so the original ', which is also why item 16 hits production.' still follows it.",
+   "rewrite": "Every database call opens this fixed path (db.py:9, db.py:58): on a host where /var/lib/billingsvc/ does not exist, those calls raise `sqlite3.OperationalError: unable to open database file` (code that touches no database, such as `generate_invoice`, still runs), and neither the service nor its tests can use another database file without editing code"
+  },
+  {
+   "line": 93,
+   "quote": "so a hung gateway can stall the nightly job indefinitely",
+   "confirmed": true,
+   "reason": "Today this is latent. The only path to urlopen (billing.py:112) runs through charge_invoice, which raises TypeError at billing.py:97. On the copy the stubbed _gateway_call recorded zero calls. Items 8 and the Latent risk row mark gated-by-item-5 effects as latent, and this one should be marked the same way. The missing timeout itself is real: urlopen(req) has no timeout argument. The replacement covers only the quoted span, so the original period still follows it.",
+   "rewrite": "so once item 5 is fixed, a hung gateway can stall the nightly job indefinitely (today the job raises `TypeError` at billing.py:97 and never reaches `urlopen`)"
+  },
+  {
+   "line": 94,
+   "quote": "`monthly_report` and `export_invoices` also ignore `status`.",
+   "confirmed": true,
+   "reason": "True for monthly_report, which neither selects nor filters on status (reports.py:16-17). Not true for export_invoices: its `SELECT *` (db.py:49) includes the status column (db.py:40) and writes every column (db.py:52). On the copy, a voided invoice appeared as `2,1,5.0,0.36,5.36,void`. The export does not filter voided rows, but it labels them.",
+   "rewrite": "`monthly_report` does not select or filter on `status` either (reports.py:16-17), so once it runs it counts voided invoices. `export_invoices` keeps voided rows too, but its `SELECT *` (db.py:49) writes the `status` column, so they are marked `void` in the file."
+  },
+  {
+   "line": 95,
+   "quote": "An invoice cannot be re-sent, because `send_invoice_email` needs `line_items` (billing.py:60). Disputes cannot be checked against what was billed.",
+   "confirmed": false,
+   "reason": "Defensible in context. The cell opens with 'Line items are never stored: the insert keeps totals only', so 're-sent' and 'checked' refer to what the system's records allow. The refutation's own evidence concedes that the stored data cannot drive a re-send or a dispute check. A later re-send needs stored data, and billing.py:60 is the line that reads `line_items`, so the citation is valid. The stored tuple failing first at billing.py:59 is item 5's defect and does not falsify this one.",
+   "rewrite": ""
+  },
+  {
+   "line": 95,
+   "quote": "the schema has no line-item table (db.py:36-41)",
+   "confirmed": true,
+   "reason": "db.py:36-41 is only the invoices CREATE TABLE, so it cannot show that the schema has no other table. Both table definitions are at db.py:33-41, which is also the range the review uses for the data model at line 31. There is no third table.",
+   "rewrite": "the schema has no line-item table or column (db.py:33-41)"
+  },
+  {
+   "line": 110,
+   "quote": "The monthly report crashes on the missing `created` column.",
+   "confirmed": true,
+   "reason": "Against an init_schema database the crash is real: on the copy, `no such column: created` from db.py:16. But init_schema uses CREATE TABLE IF NOT EXISTS (db.py:36), and the review's own item 10 (line 78) and open question (line 168) mark the production schema **unsure**. The register drops that hedge and states the crash unconditionally.",
+   "rewrite": "Against the schema `init_schema` creates (db.py:36-41), the monthly report fails with \"no such column: created\" (reports.py:17); **unsure** whether the production table has that column."
+  },
+  {
+   "line": 111,
+   "quote": "5 (breach, data loss)",
+   "confirmed": true,
+   "reason": "Read next to 'breach', 'data loss' means destruction, and the code rules that out. Every injectable site goes through a single cursor.execute (db.py:16; billing.py:39). On the copy, stacked DELETEs through find_customer, get_invoice and save_invoice each raised `ProgrammingError: You can only execute one statement at a time.`, and the row counts did not change. What works: a UNION through find_customer read the invoices table, and save_invoice with customer_id `1, 0, 0, 0), (666` inserted an extra row. An injected ON CONFLICT clause only added a row, because id is not in the insert's column list. void_invoice's %d rejected a string. Impact 5 stays justified by the breach alone.",
+   "rewrite": "5 (breach: injected SQL can read any table and add fake invoice rows through `save_invoice`; `execute` runs one statement, so it cannot delete or change existing rows)"
+  },
+  {
+   "line": 111,
+   "quote": "callers are outside this repository",
+   "confirmed": false,
+   "reason": "Defensible as shorthand for where any input-bearing caller lives. find_customer, list_invoices and monthly_report have no caller here (grep). get_invoice's only caller, charge_invoice, relays the invoice_id it gets from the nightly job outside the repository (billing.py:95-96). save_invoice's only caller passes constants (billing.py:90-91). The proposed rewrite says 'no code here passes outside input to them', which contradicts that pass-through at billing.py:96 and the corrected line 72. It also replaces the whole cell, starting with '2 (', not just the quoted span.",
+   "rewrite": ""
+  },
+  {
+   "line": 112,
+   "quote": "Float sums, separate rounding and truncated cents in the charge.",
+   "confirmed": false,
+   "reason": "Defensible. The line lists the causes in the code behind the risk, and the risk is real today through the first two. On the copy, 119 of the one-item invoices from 0.01 to 1000.00 store a total that differs from subtotal plus tax (2.00 stores tax 0.14 and total 2.15). That carries likelihood 5. Rank 1 in the same register already says the charge raises TypeError on every invoice, so a reader is not told that the truncation (int(19.99*100) == 1998) happens today. Naming the latent cause beside the live ones is not a false statement.",
+   "rewrite": ""
+  },
+  {
+   "line": 113,
+   "quote": "Line items are never stored, so re-sending, disputes and audits rely on totals only.",
+   "confirmed": false,
+   "reason": "Defensible. save_invoice stores only customer_id, subtotal, tax and total (billing.py:39-41), and there is no line-item table (db.py:33-41). So anything that works from this system's records (a later re-send, a dispute, an audit) has totals only, and that is the risk this row names ('Invoices cannot be reproduced'). The refutation concedes the code supports 'the database keeps no line items'. A caller still holding the original dict is not a re-send from records, and the row claims nothing about external stores.",
+   "rewrite": ""
+  },
+  {
+   "line": 114,
+   "quote": "**Running the tests on the production host writes to production data** (adds a probe customer each run). The README tells people to run `pytest tests/` (README.md:25).",
+   "confirmed": true,
+   "reason": "Putting the README sentence next to the headline implies that following the README writes to production. On the copy (isolated pytest.ini), `pytest tests/` from the fixture root stopped at collection with `ModuleNotFoundError: No module named 'billing'` (tests/test_billing.py:6) and wrote nothing. With the root on the import path (`python -m pytest tests/`), each run added a ('probe', 'p@x.com') row where the path existed. The review's own item 18 (line 86) and line 171 say the README command does not collect.",
+   "rewrite": "**Running the tests on the production host writes to production data** (adds a probe customer each run) once the project root is on the import path, for example with `python -m pytest tests/`. The README's bare `pytest tests/` (README.md:25) stops at collection with `ModuleNotFoundError` (tests/test_billing.py:6), so that exact command writes nothing."
+  },
+  {
+   "line": 115,
+   "quote": "**The nightly job hangs** on the gateway or SMTP, which have no timeouts.",
+   "confirmed": true,
+   "reason": "Both calls do lack timeouts: smtplib.SMTP(SMTP_HOST, SMTP_PORT) at billing.py:66 and urlopen(req) at billing.py:112. But nothing links the nightly job to SMTP. It is documented only as calling charge_invoice (billing.py:95), charge_invoice never emails, and nothing in the repository calls send_invoice_email (grep). The gateway hang is latent, because charge_invoice raises at billing.py:97 first, and on the copy the gateway stub was never reached.",
+   "rewrite": "**Sending email can hang, and so can the nightly charge once rank 1 is fixed**, because neither the SMTP connection nor the gateway call has a timeout (billing.py:66, billing.py:112). Nothing in the code shows that the nightly job sends email."
+  },
+  {
+   "line": 124,
+   "quote": "Each step names the files it touches and what \"done\" means.",
+   "confirmed": true,
+   "reason": "A grep for 'Done when' in reference.md matches only steps 1 and 2 (lines 128 and 129). Steps 3-13 state no done condition.",
+   "rewrite": "Each step names the files it touches; steps 1 and 2 also say when they are done."
+  },
+  {
+   "line": 129,
+   "quote": "Add `pytest` to a dev requirements file.",
+   "confirmed": true,
+   "reason": "The fixture has no dev requirements file. Its only one is requirements.txt, with three runtime pins and no pytest (requirements.txt:1-4). The step creates a file without naming it.",
+   "rewrite": "Add `pytest` to a new `requirements-dev.txt`, leaving the runtime pins in `requirements.txt`."
+  },
+  {
+   "line": 131,
+   "quote": "either through `sqlite3.Row` in `get_conn` (db.py:7-9) or explicit indexing (billing.py:47-49)",
+   "confirmed": true,
+   "reason": "The sqlite3.Row option changes the rows every run_query caller gets (db.py:14), and the step does not name reports.py. On the copy, with a `created` column added, monthly_report worked with tuple rows and raised `TypeError: not enough arguments for format string` at reports.py:23 once get_conn set sqlite3.Row. customer_totals, export_invoices and the test's [0][0] kept working. The replacement covers only the quoted span, so the original period still follows it.",
+   "rewrite": "either by explicit indexing in `get_invoice` (billing.py:47-49) or through `sqlite3.Row` in `get_conn` (db.py:7-9); the second option changes the rows every `run_query` caller gets, and `monthly_report` formats each row with `%` (reports.py:23), which raises `TypeError` on a `sqlite3.Row`, so that option must also change reports.py:23"
+  },
+  {
+   "line": 134,
+   "quote": "so two overlapping runs of the nightly job cannot both post a charge; mark the attempt succeeded or failed from the gateway's answer, and have the job skip invoices with a succeeded charge (billing.py:94-103).",
+   "confirmed": true,
+   "reason": "I simulated this on a copy with a charges table that has UNIQUE invoice_id. A second first claim fails: 'database is locked' while the first is uncommitted, and IntegrityError after it commits. So first attempts are protected. But the step retries failed invoices, and their row already exists. Retrying by INSERT raised `UNIQUE constraint failed`. Re-claiming with a plain UPDATE gave rowcount 1 to both connections, so both would post. A conditional `... AND status='failed'` gave 1 and 0. The next bullet adds a gateway timeout (line 135), which produces no answer. Recording that as failed and retrying without an idempotency key (unsure, line 133) can double-charge.",
+   "rewrite": "so two overlapping runs of the nightly job cannot both make the first charge attempt for an invoice. Mark the attempt succeeded or failed from the gateway's answer, and record a timeout or other call without an answer as unknown, not failed. Have the job skip invoices whose charge succeeded or is unknown, and retry a failed one only by re-claiming its row with a conditional update (`UPDATE charges SET status='pending' WHERE invoice_id=? AND status='failed'`), posting only if that update changed one row. Settle unknown attempts with the payments team before retrying them (billing.py:94-103)."
+  },
+  {
+   "line": 137,
+   "quote": "Add a column to `customers` (db.py:33-35) and backfill it.",
+   "confirmed": true,
+   "reason": "db.py:33-35 is `CREATE TABLE IF NOT EXISTS customers`. On the copy, running that statement with an added `state TEXT` against an existing database left the columns as ['id', 'name', 'email']. Editing the cited lines therefore changes nothing in production. The ALTER migration and the backfill script are files the step does not name.",
+   "rewrite": "Add a `state` column to `customers` with an `ALTER TABLE` migration in `db.py`, backfill it with a one-off script (for example `scripts/backfill_customer_state.py`), and add the column to `init_schema` (db.py:33-35) for new databases; the `CREATE TABLE IF NOT EXISTS` there leaves an existing table unchanged."
+  },
+  {
+   "line": 138,
+   "quote": "Convert every caller: db.py:22-25, billing.py:36-55, billing.py:73-77, reports.py:14-31.",
+   "confirmed": true,
+   "reason": "'Every caller' of run_query is not what the list holds. It omits the run_query calls at db.py:49 (export_invoices) and tests/test_billing.py:22-23. It includes save_invoice (billing.py:39-41) and void_invoice (billing.py:76), which call cur.execute directly. reports.py:14-31 also covers customer_totals, whose SQL is constant. The set of queries that need converting is complete, but the label is wrong.",
+   "rewrite": "Convert every query built from values: `find_customer` (db.py:22-25), `save_invoice`, `get_invoice` and `list_invoices` (billing.py:36-55), `void_invoice` (billing.py:73-77) and `monthly_report` (reports.py:14-19). The other `run_query` calls (reports.py:28-30, db.py:49, tests/test_billing.py:22-23) pass constant SQL and keep working with the default `params=()`."
+  },
+  {
+   "line": 138,
+   "quote": "Add a test with a quote character in a name.",
+   "confirmed": true,
+   "reason": "The step adds a test but names no test file. The test is worth having: on the copy, find_customer(\"O'Brien\") raised `sqlite3.OperationalError: near \"Brien\": syntax error` from db.py:16.",
+   "rewrite": "Add a test to `tests/test_billing.py` that calls `find_customer` with a quote character in the name (today `find_customer(\"O'Brien\")` raises `sqlite3.OperationalError`)."
+  },
+  {
+   "line": 142,
+   "quote": "Change `generate_invoice` and `calculate_tax` (billing.py:12-33) and migrate the `REAL` columns to integer cents (db.py:36-41), with characterization tests first.",
+   "confirmed": true,
+   "reason": "The money columns are read and written outside the cited ranges: save_invoice (billing.py:39-41), the email body (billing.py:59-61), charge_invoice (billing.py:97, which multiplies by 100, so a total stored as 1999 cents would charge 199900), monthly_report and customer_totals (reports.py:14-31), and export_invoices (db.py:47-53). db.py:36-41 is CREATE TABLE IF NOT EXISTS, which leaves an existing table unchanged (checked on a copy). SQLite cannot change a column's type in place, so the migration needs code of its own. The file for the characterization tests is not named.",
+   "rewrite": "Change `generate_invoice` and `calculate_tax` (billing.py:12-33). Migrate the `REAL` columns to integer cents with a table-copy migration in `db.py`, since SQLite cannot change a column's type in place and the `CREATE TABLE IF NOT EXISTS` at db.py:36-41 leaves an existing table unchanged. In the same change, update every reader and writer of those columns: `save_invoice` (billing.py:39-41), the email body (billing.py:59-61), `charge_invoice` (billing.py:97, which must stop multiplying by 100), `monthly_report` and `customer_totals` (reports.py:14-31) and `export_invoices` (db.py:47-53). Write the characterization tests first, in `tests/test_billing.py`."
+  },
+  {
+   "line": 146,
+   "quote": "Exclude `void` invoices from totals, the report and the export (reports.py:27-31, db.py:47-53).",
+   "confirmed": true,
+   "reason": "reports.py:27-31 is customer_totals (the totals) and db.py:47-53 is export_invoices (the export). The report's query, monthly_report at reports.py:15-19, is not cited, so the citation covers only two of the three places the sentence names.",
+   "rewrite": "Exclude `void` invoices from totals, the report and the export (reports.py:27-31, reports.py:15-19, db.py:47-53)."
+  },
+  {
+   "line": 150,
+   "quote": "This makes invoices re-sendable and auditable.",
+   "confirmed": true,
+   "reason": "Step 8 adds storage and writes to it (db.py:28-44, billing.py:36-44, billing.py:73-77), but nothing reads line items back. get_invoice returns only the invoices row (billing.py:47-49), even after step 3 gives it named columns. send_invoice_email needs a dict with `total` and per-item sku/qty/price (billing.py:59-61). On the copy, the stored row raised TypeError there. A re-send from storage needs a loader that the step neither includes nor names.",
+   "rewrite": "Add a loader in `billing.py` that rebuilds a stored invoice with its line items in the shape `send_invoice_email` reads (`total`, and `sku`, `qty` and `price` per item; billing.py:59-61). With it, a stored invoice can be re-sent and checked against what was billed, and each void has a recorded reason."
+  },
+  {
+   "line": 159,
+   "quote": "Create new modules for invoice math and tax, persistence, email, and payments.",
+   "confirmed": true,
+   "reason": "The step's main output is four new files, and none is named. The only file it names is billing.py (billing.py:12-113, billing.py:80-86), and line 124 claims each step names the files it touches.",
+   "rewrite": "Create new modules, for example `invoice.py` (invoice math and tax), `invoice_store.py` (persistence), `mailer.py` (email) and `payments.py` (charging)."
+  }
+ ]
+}
