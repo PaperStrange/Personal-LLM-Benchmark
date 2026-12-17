@@ -120,8 +120,8 @@
     },
     "reference.md": {
       "role": "reference",
-      "bytes": 27175,
-      "sha256": "59094515e358610cf5c14e2c832bbd62686f8de02cf02c50706182683bcfef8d"
+      "bytes": 33395,
+      "sha256": "4b810af86f953c6e2b1678d77a49b9fb56d72f002e75b7a22213dfb1938d487a"
     },
     "size-probe.md": {
       "role": "size_probe",

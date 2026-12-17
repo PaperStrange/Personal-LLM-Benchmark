@@ -162,6 +162,17 @@ Reviewer A wrote `assets/t1/judge-controls/reference.md` for revision 4. Reviewe
 
 The first qualification of `gpt-6-sol-structured-mengluo` passed every development check and the first held-out repeat, then failed Q10: it rated the reference review's `t1_trust` at level 2. A diagnostic request asked the same model to explain that level (`results/qualification-2026-12-14/sol-trust-diagnostic.jsonl`). It named a false sentence in the reference: "Every query goes through `run_query`", while `save_invoice` and `void_invoice` execute SQL directly. It also named "always crashes" as stated more broadly than shown, and a charge-status step without a concurrency-safe design. The session corrected all three in the reference; the expected levels stay at 3. Because the controls digest changed, every judge is qualified from the start on the corrected controls. A correction prompted by a judge's explanation is recorded here, so that a reader can weigh the risk that the reference was revised toward one judge's taste: the first point is a factual error that any reader of the code can confirm; the second and third tighten wording and plan detail.
 
+## Adversarial verification of the reference (2026-12-17)
+
+The third Sol qualification failed Q10 again (reference `t1_precision` 2 and `t1_trust` 2), and its diagnostic (`results/qualification-2026-12-14/sol-precision-diagnostic.jsonl`) named one overstated claim. Rather than edit the reference toward one judge, the session had every factual claim checked against the fixture:
+
+1. Five verifiers each took one part of the reference and tried to refute its claims, running the fixture code on copies where behaviour was in question: 295 claims checked, 36 problems reported.
+2. A cross-check confirmed 28 (24 overstated, 3 false, 3 mis-cited, and plan steps without files, by the verifiers' count) and rejected 8 as defensible in context.
+3. The 28 corrections were applied; a check of the changed text found 12 new problems those corrections introduced (wrong causes, contradictions with later sentences, incomplete plan designs).
+4. A fix-and-check loop, told to shorten or remove unsupported detail rather than add it, settled them in three rounds (12, then 2, then 1, then none).
+
+The full record is `results/qualification-2026-12-14/reference-verification-2026-12-17.json`. The reference is 33,395 bytes, passes the gate with coverage 24/24, and keeps level 3 as the expected level on every item. The point Sol raised (emailing invoices) is among the 28 corrections, together with 27 that no judge had raised.
+
 ## What remains open
 
 - The key has no five-line reference architecture (A17's second half); `t1_arch` is graded from the sources.
