@@ -22,6 +22,8 @@ jobs:
         with:
           version: "0.13.9"
           enable-cache: true
+          # 缓存中的 llama-cpp-python wheel 此前按构建机 CPU 编译；新后缀使 CI 按 pyproject 的可移植参数重新构建一次
+          cache-suffix: portable-llama-cpp
       - name: Install locked Python 3.12 environment
         run: uv sync --locked --python 3.12 --group dev
       - name: Cache the local test model

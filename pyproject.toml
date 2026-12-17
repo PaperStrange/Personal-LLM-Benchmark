@@ -48,3 +48,8 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+# llama-cpp-python 从源码构建：不按构建机的 CPU 生成指令（GGML_NATIVE=OFF），只启用 GitHub runner 都支持的 AVX2、FMA 与 F16C；
+# 否则 CI 缓存的 wheel 在指令集不同的 runner 上运行时崩溃
+[tool.uv.config-settings-package]
+llama-cpp-python = { "cmake.args" = "-DGGML_NATIVE=OFF;-DGGML_AVX=ON;-DGGML_AVX2=ON;-DGGML_FMA=ON;-DGGML_F16C=ON" }
