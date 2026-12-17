@@ -29,7 +29,7 @@ Qualification so far (`results/qualification-2026-12-14/`; relay judges, D23 and
 
 - `gpt-6-luna-structured-mengluo`: **disqualified** (Q4: precision 1.00 on the fabricated review, first development repeat). Final for this profile.
 - `gpt-6-sol-structured-mengluo`: run 1 passed the development set (3 repeats) and the first held-out repeat, then failed Q10 (reference `t1_trust` 2); its diagnostic named a false sentence in the reference, corrected. Run 2 ended on a relay connection error (no verdict). Run 3 passed the same checks and failed Q10 again (reference `t1_precision` 2 and `t1_trust` 2); its diagnostic named an overstated claim about emailing invoices.
-- 2026-12-17: every factual claim in the reference was verified adversarially against the fixture (295 claims, 28 confirmed corrections, then three fix-and-check rounds until none remained; audit record, "Adversarial verification of the reference"). The manifest is rebuilt; Sol's fourth qualification runs on the settled controls.
+- 2026-12-17: every factual claim in the reference was verified adversarially against the fixture (295 claims, 28 confirmed corrections, then three fix-and-check rounds until none remained; audit record, "Adversarial verification of the reference"). The manifest is rebuilt. Sol's fourth run, on the settled controls, rated the reference at the top level on every item in the first held-out repeat, then failed Q9 (held-out fabricated `t1_plan` moved two levels) and Q10 (reference `t1_trust` 2) in the second: **disqualified** on repeat-to-repeat variation. `gpt-6-astra-structured-mengluo` was started on 2026-12-17 (`--budget 18`).
 
 Remaining, in order:
 
