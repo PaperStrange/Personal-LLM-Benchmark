@@ -60,6 +60,9 @@ Real provider calls made while delivering the [live evaluation plan](plans/live-
 | 2026-12-03 | T1 on `gpt-6-luna` at 16,384 output tokens and 1,800 s: `stop_reason: stop`, attempt `completed`, gate passed (L-1) | `results/live-probes-2026-12-03/t1-gpt-6-luna-16k-run.bundle.json` | 0.003160 |
 | 2026-12-03 | Decisions judge through `grade_output`, judge adapter revision 2: six controls × 3 repeats, Q1–Q9 pass in every repeat (L-1) | `results/live-probes-2026-12-03/decisions-adapter-revision-2.jsonl` | 0.006082 |
 | 2026-12-03 | Local structured judge (Qwen2.5-7B-Instruct Q4_K_M, llama-cpp-python 0.3.38): one schema-constrained request per rubric item, six controls × 1, every call `completed`; Q1–Q7 fail, so the judge stays unqualified (L-1, D4) | `results/live-probes-2026-12-03/local-qwen2.5-7b-structured-per-item.jsonl` | 0 (compute unmeasured) |
+| 2026-12-06 | Relay `api.mengluo.win`: one Responses judge request each to `gpt-6-luna`, `gpt-6-astra` and `gpt-6-sol` with the strict `text.format` schema, all answered; `/v1/decisions` answers 404 (D23, D25) | `results/live-probes-2026-12-06/README.md` | 0.002498 (external entry) |
+| 2026-12-14 to 2026-12-18 | T1 judge qualification through the relay, nine runs of five profiles (L-2, D33): `gpt-6-astra-structured-mengluo` **qualified**, Q1–Q10 in every repeat (record `c7a9dbb879a740bc8f8418f5c4c4c039`); Luna and Sol disqualified at low and at medium reasoning effort; two runs ended on relay errors without a verdict | `results/qualification-2026-12-14/README.md` | 9.770932, of which 0.41984 uncertain (relay log: 8.144756) |
+| 2026-12-14, 2026-12-17 | Two diagnostic requests asking `gpt-6-sol` to explain a level it gave the T1 reference review | `results/qualification-2026-12-14/sol-trust-diagnostic.jsonl`, `sol-precision-diagnostic.jsonl` | 0.03411 (external entries) |
 
 Live tests skip without their environment, and CI does not provide it. Each was run in this workspace on the date shown:
 
