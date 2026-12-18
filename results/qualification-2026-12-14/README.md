@@ -1,6 +1,6 @@
-# Judge qualification on T1 — 2026-12-14 to 2026-12-17
+# Judge qualification on T1 — 2026-12-14 to 2026-12-18
 
-Live qualification of the three relay judges (D23, D25) on T1 revision 4, rubric revision 5, with the judge controls in `src/llm_workflow_eval/platform/assets/t1/judge-controls/` (procedure: plan L-2, "Built 2026-12-06"). Each judge runs `llm-bench qualify --judge PROFILE --budget USD`: four null probes, the 17,501-byte size probe, the six development controls three times, then, only while every check passes, the five held-out controls and the reference review three times. Grading stops at the first failed check. Every judge profile uses the Responses endpoint through `api.mengluo.win`, `reasoning_effort: low`, `max_output_tokens` 4,096, `max_input_tokens` 131,072; the model identity is the relay's claim.
+Live qualification of the three relay judges (D23, D25) on T1 revision 4, rubric revision 5, with the judge controls in `src/llm_workflow_eval/platform/assets/t1/judge-controls/` (procedure: plan L-2, "Built 2026-12-06"). Each judge runs `llm-bench qualify --judge PROFILE --budget USD`: four null probes, the 17,501-byte size probe, the six development controls three times, then, only while every check passes, the five held-out controls and the reference review three times. Grading stops at the first failed check. Every judge profile uses the Responses endpoint through `api.mengluo.win` and `max_input_tokens` 131,072; the model identity is the relay's claim. The `-structured-mengluo` profiles use `reasoning_effort: low` and `max_output_tokens` 4,096; the `-structured-medium-mengluo` profiles (D33) use `reasoning_effort: medium` and `max_output_tokens` 8,192 and are qualified from the start.
 
 | Run | Judge | Controls | Verdict | Failing checks | Requests | Ledger | Relay log |
 |---|---|---|---|---|---|---|---|
@@ -10,6 +10,7 @@ Live qualification of the three relay judges (D23, D25) on T1 revision 4, rubric
 | `gpt-6-sol-structured-mengluo-run3.bundle.json` | same | same | disqualified | Q10, reference repeat 1: `t1_precision` 2, `t1_trust` 2 | 150 | $0.54906 | $0.517304 |
 | `gpt-6-sol-structured-mengluo-run4.bundle.json` | same | reference verified (295 claims) | disqualified | Q9 held-out (fabricated `t1_plan` moved two levels), Q10 reference repeat 2: `t1_trust` 2 | 186 | $1.421335 | $1.15635 |
 | `gpt-6-astra-structured-mengluo.bundle.json` | `gpt-6-astra-structured-mengluo` | reference verified | **qualified** | none | 222 | $5.783661 | $5.11153 |
+| `gpt-6-luna-structured-medium-mengluo-run1.bundle.json` | `gpt-6-luna-structured-medium-mengluo` | same | no verdict (`infrastructure_failure`) | relay answered 502 (Cloudflare, origin bad gateway) after 10 grades; N1 and S1 passed | 43 | $0.050188 settled, $0.0512 uncertain | $0.043756 |
 
 The ledger column is the platform's recorded spend at the profiles' bound prices (OpenAI Standard list prices, Luna at 2.5×, the relay's cached-input rates); the relay-log column sums the relay's own per-request charges matched by model and time (`/api/log/token`). Every ledger figure is at or above the relay's charge. Prompt-cache shares on the relay: Luna 62 %, Sol 80–97 %, Astra 92 %. After these runs the iteration ledger holds $9.25 used of the $30 approval and $20.25 unallocated.
 
